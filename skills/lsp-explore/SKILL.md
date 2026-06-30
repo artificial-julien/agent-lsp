@@ -3,7 +3,7 @@ name: lsp-explore
 description: "Tell me about this symbol": hover + implementations + call hierarchy + references in one pass — for navigating unfamiliar code.
 argument-hint: "[symbol-name]"
 user-invocable: true
-allowed-tools: mcp__lsp__start_lsp mcp__lsp__go_to_symbol mcp__lsp__inspect_symbol mcp__lsp__go_to_implementation mcp__lsp__find_callers mcp__lsp__find_references mcp__lsp__open_document mcp__lsp__get_server_capabilities
+allowed-tools: mcp__lsp__go_to_symbol mcp__lsp__inspect_symbol mcp__lsp__go_to_implementation mcp__lsp__find_callers mcp__lsp__find_references mcp__lsp__open_document mcp__lsp__get_server_capabilities
 license: MIT
 compatibility: Requires the agent-lsp MCP server (github.com/blackwell-systems/agent-lsp)
 metadata:
@@ -30,8 +30,8 @@ to scope the search.
 
 ## Prerequisites
 
-If LSP is not yet initialized, call `mcp__lsp__start_lsp` with the workspace
-root first. Auto-inference applies when file paths are provided.
+The agent-lsp server must be launched with `--workspace` pointing at the
+project root, or have auto-initialized from an earlier file-scoped tool call.
 
 ---
 

@@ -3,94 +3,10 @@ package tools
 import (
 	"context"
 	"fmt"
-	"time"
 
 	"github.com/blackwell-systems/agent-lsp/internal/lsp"
 	"github.com/blackwell-systems/agent-lsp/internal/types"
 )
-
-// HandleStartLsp starts (or restarts) the LSP server. If an existing client is
-// non-nil, Shutdown is called before creating the new client.
-func HandleStartLsp(
-	ctx context.Context,
-	getClient func() *lsp.LSPClient,
-	setClient func(*lsp.LSPClient),
-	serverPath string,
-	serverArgs []string,
-	args map[string]any,
-) (types.ToolResult, error) {
-	rootDir, ok := args["root_dir"].(string)
-	if !ok || rootDir == "" {
-		return types.ErrorResult("root_dir is required"), nil
-	}
-
-	languageID, _ := args["language_id"].(string)
-
-	// Shutdown any existing client.
-	if existing := getClient(); existing != nil {
-		_ = existing.Shutdown(ctx) // best-effort
-	}
-
-	// Passive mode: connect to an already-running language server via TCP.
-	// Skips subprocess spawn; reuses the IDE's warm index.
-	if connectAddr, ok := args["connect"].(string); ok && connectAddr != "" {
-		client, err := lsp.NewPassiveClient(connectAddr)
-		if err != nil {
-			return types.ErrorResult(fmt.Sprintf("passive connect failed: %s", err)), nil
-		}
-		if err := client.Initialize(ctx, rootDir); err != nil {
-			_ = client.Shutdown(ctx)
-			return types.ErrorResult(fmt.Sprintf("passive initialize failed: %s", err)), nil
-		}
-		setClient(client)
-		return appendHint(types.TextResult("Connected to existing language server at "+connectAddr), "Workspace initialized. Use list_symbols or get_diagnostics to begin analysis."), nil
-	}
-
-	// Optional workspace scoping: generate a language-server config file that
-	// limits indexing to specific subdirectories.
-	var scopeConfig *lsp.ScopeConfig
-	if rawScope, ok := args["scope"]; ok {
-		scopePaths := ParseScopePaths(rawScope)
-		if len(scopePaths) > 0 {
-			sc, err := lsp.GenerateScopeConfig(rootDir, languageID, scopePaths)
-			if err != nil {
-				return types.ErrorResult(fmt.Sprintf("failed to generate scope config: %s", err)), nil
-			}
-			scopeConfig = sc
-		}
-	}
-
-	client := lsp.NewLSPClient(serverPath, serverArgs)
-	if err := client.Initialize(ctx, rootDir); err != nil {
-		// Clean up scope config on init failure.
-		lsp.RemoveScopeConfig(scopeConfig)
-		return types.ErrorResult(fmt.Sprintf("failed to initialize LSP server: %s", err)), nil
-	}
-
-	if scopeConfig != nil {
-		client.SetScopeConfig(scopeConfig)
-	}
-
-	// Auto-scope activation: when no manual scope was specified and the
-	// workspace is large enough to benefit, enable automatic scope shifting.
-	if scopeConfig == nil && languageID != "" {
-		if lsp.ShouldAutoScope(rootDir, languageID) {
-			client.SetAutoScope(true, nil)
-		}
-	}
-
-	setClient(client)
-
-	// Optional: block until $/progress indexing completes before returning.
-	// Useful for servers like jdtls that index the workspace asynchronously
-	// after initialize and need time before Tier 2 tools return results.
-	if secs, ok := args["ready_timeout_seconds"].(float64); ok && secs > 0 {
-		timeout := time.Duration(secs) * time.Second
-		client.WaitForWorkspaceReadyTimeout(ctx, timeout)
-	}
-
-	return appendHint(types.TextResult("LSP server started successfully"), "Workspace initialized. Use list_symbols or get_diagnostics to begin analysis."), nil
-}
 
 // ParseScopePaths extracts scope paths from the args value.
 // Accepts a single string or []interface{} (JSON array).

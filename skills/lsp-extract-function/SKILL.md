@@ -29,9 +29,8 @@ extracted function).
 
 ## Prerequisites
 
-If LSP is not yet initialized, call `mcp__lsp__start_lsp` with the workspace
-root first. Auto-inference applies when file paths are provided, but an explicit
-start is required when switching workspaces.
+The agent-lsp server must be launched with `--workspace` pointing at the
+project root, or have auto-initialized from an earlier file-scoped tool call.
 
 ---
 

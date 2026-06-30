@@ -8,9 +8,15 @@ Machine-readable feature inventory for AI analysis. Dense structured lists for t
 
 ### Session & Lifecycle (8 tools)
 
+There is no `start_lsp` tool. Workspace initialization happens at process
+startup via CLI flags: `--workspace`, `--language`, `--connect`,
+`--ready-timeout`, `--scope`. See [tool reference](../reference/tools.md#session-tools)
+for details. The workspace is locked for the life of the process when
+`--workspace` is set; otherwise the server falls back to lazy auto-init from
+the first file-scoped tool call.
+
 | Tool | Description | Parameters |
 |------|-------------|------------|
-| `start_lsp` | Initialize LSP server with workspace root | `root_dir` (string, req), `language_id` (string, opt), `connect` (string, opt), `ready_timeout_seconds` (int, opt) |
 | `restart_lsp_server` | Restart current LSP server process | `root_dir` (string, opt) |
 | `open_document` | Register file with language server | `file_path` (string, req), `language_id` (string, opt), `text` (string, opt) |
 | `close_document` | Unregister file from language server | `file_path` (string, req) |
@@ -19,16 +25,15 @@ Machine-readable feature inventory for AI analysis. Dense structured lists for t
 | `list_workspace_folders` | List all workspace folders | none |
 | `get_server_capabilities` | Get LSP server capability map | none |
 
-**`start_lsp` notes:**
-- Shuts down existing LSP process before starting new one, no resource leak
-- Language server initialized but may not have finished indexing on return
-- `connect` parameter enables passive mode: connect to an already-running language server via TCP (e.g. `gopls -listen=:9999`) instead of spawning a new process. Reuses the IDE's warm index with zero duplicate memory. Supported by gopls, clangd, and other servers with TCP listen mode.
-- `ready_timeout_seconds`: blocks until all `$/progress` workspace-indexing tokens complete before returning, up to the specified timeout; fires as soon as indexing completes (does not always wait the full timeout); grace period for late-emitting servers; also exports `WaitForWorkspaceReadyTimeout` on `LSPClient` for programmatic use beyond the default 60s cap
+**Workspace bootstrap notes (`--workspace` and friends):**
+- Language server initialized at startup before the transport accepts requests
+- `--connect` enables passive mode: connect to an already-running language server via TCP (e.g. `gopls -listen=:9999`) instead of spawning a new process. Reuses the IDE's warm index with zero duplicate memory. Supported by gopls, clangd, and other servers with TCP listen mode.
+- `--ready-timeout`: blocks startup until all `$/progress` workspace-indexing tokens complete, up to the specified timeout; fires as soon as indexing completes (does not always wait the full timeout); grace period for late-emitting servers; also exports `WaitForWorkspaceReadyTimeout` on `LSPClient` for programmatic use beyond the default 60s cap
 - `find_references` waits for all `$/progress end` events before returning on large projects
-- `language_id` selects specific server in multi-server mode; omit to start all
+- `--language` selects specific server in multi-server mode; omit to start all
 
 **`restart_lsp_server` notes:**
-- Requires prior `start_lsp`; returns error if never called
+- Requires the workspace to already be initialized; returns error if never initialized
 - All open documents lost after restart; must call `open_document` again
 
 **`open_document` notes:**
@@ -240,7 +245,7 @@ Machine-readable feature inventory for AI analysis. Dense structured lists for t
 | `detect_lsp_servers` | Scan PATH for language servers | `workspace_dir` (string, req) |
 
 **`run_build` / `run_tests` notes:**
-- Does NOT require `start_lsp`
+- Does NOT require the workspace to have been initialized
 - Returns `{ "success": bool, "errors": [...] }` / `{ "passed": bool, "failures": [...] }`
 - Language auto-detected from workspace if `language` omitted
 - `parseBuildErrors`: tested for TypeScript, Rust, Python synthetic compiler output
@@ -316,8 +321,8 @@ Machine-readable feature inventory for AI analysis. Dense structured lists for t
 | Skill | Invocation | Allowed Tools | Description |
 |-------|-----------|---------------|-------------|
 | `/lsp-rename` | `[old-name] [new-name]` | go_to_symbol, prepare_rename, find_references, rename_symbol, apply_edit, get_diagnostics | Two-phase safe rename: prepare_rename safety gate → preview all sites → hard stop for user confirmation → apply atomically |
-| `/lsp-safe-edit` | target file(s) + intent | start_lsp, open_document, get_diagnostics, preview_edit, simulate_chain, suggest_fixes, format_document, apply_edit, Edit, Write, Bash | Speculative before/after diagnostic comparison; surfaces code actions on errors; multi-file aware; Step 3b uses simulate_chain for refactor preview |
-| `/lsp-simulate` | workspace + intent | start_lsp, create_simulation_session, simulate_edit, simulate_chain, evaluate_session, commit_session, discard_session, destroy_session, preview_edit | Full session lifecycle management; decision guide on net_delta; cleanup rule enforced |
+| `/lsp-safe-edit` | target file(s) + intent | open_document, get_diagnostics, preview_edit, simulate_chain, suggest_fixes, format_document, apply_edit, Edit, Write, Bash | Speculative before/after diagnostic comparison; surfaces code actions on errors; multi-file aware; Step 3b uses simulate_chain for refactor preview |
+| `/lsp-simulate` | workspace + intent | create_simulation_session, simulate_edit, simulate_chain, evaluate_session, commit_session, discard_session, destroy_session, preview_edit | Full session lifecycle management; decision guide on net_delta; cleanup rule enforced |
 | `/lsp-impact` | `[symbol-name | file-path]` | go_to_symbol, find_callers, type_hierarchy, find_references, get_server_capabilities, blast_radius | Blast-radius analysis; file-level shortcut via blast_radius; symbol-level via Steps 1–5 |
 | `/lsp-verify` | workspace_dir + changed_files | get_diagnostics, run_build, run_tests, get_tests_for_file, suggest_fixes, format_document, apply_edit | Three-layer verification: LSP diagnostics + build + tests; test correlation pre-step; code actions on errors |
 | `/lsp-dead-code` | `[file-path]` | list_symbols, find_references, open_document, safe_delete_symbol | Enumerate exported symbols, check each for zero references; Step 0 warm-up sanity check required; cross-check with grep for registration patterns; optional cleanup via safe_delete_symbol |
@@ -325,8 +330,8 @@ Machine-readable feature inventory for AI analysis. Dense structured lists for t
 | `/lsp-edit-export` | symbol name | go_to_symbol, find_references, get_diagnostics, run_build, replace_symbol_body | Safe editing of public APIs; finds all callers first; supports replace_symbol_body for full-body edits |
 | `/lsp-edit-symbol` | symbol name + intent | find_symbol, list_symbols, apply_edit, replace_symbol_body | Edit named symbol without knowing file or position; primary path via replace_symbol_body |
 | `/lsp-docs` | symbol name | go_to_symbol, inspect_symbol, get_symbol_documentation, get_symbol_source | Three-tier documentation: hover → offline toolchain (go doc/pydoc/cargo doc) → source |
-| `/lsp-cross-repo` | symbol + consumer-roots | start_lsp, find_symbol, get_cross_repo_references, add_workspace_folder, list_workspace_folders, go_to_implementation, find_callers, inspect_symbol | Multi-root cross-repo caller analysis; results partitioned by repo |
-| `/lsp-explore` | `[symbol-name]` | start_lsp, go_to_symbol, inspect_symbol, go_to_implementation, find_callers, find_references, open_document, get_server_capabilities | hover + implementations + call hierarchy + references in one pass; capability-gated steps; produces Explore Report |
+| `/lsp-cross-repo` | symbol + consumer-roots | find_symbol, get_cross_repo_references, add_workspace_folder, list_workspace_folders, go_to_implementation, find_callers, inspect_symbol | Multi-root cross-repo caller analysis; results partitioned by repo |
+| `/lsp-explore` | `[symbol-name]` | go_to_symbol, inspect_symbol, go_to_implementation, find_callers, find_references, open_document, get_server_capabilities | hover + implementations + call hierarchy + references in one pass; capability-gated steps; produces Explore Report |
 | `/lsp-local-symbols` | `[file-path]` | list_symbols, find_references, inspect_symbol | File-scoped symbol list, usages within file, type info; faster than workspace search |
 | `/lsp-test-correlation` | `[source-file]` | get_tests_for_file, run_tests | Find and run only tests covering an edited file |
 | `/lsp-format-code` | `[file-path]` | format_document, format_range, apply_edit | Format file or selection via language server formatter; applies edits to disk |
@@ -336,8 +341,8 @@ Machine-readable feature inventory for AI analysis. Dense structured lists for t
 | `/lsp-generate` | `[file-path:line:col] [intent]` | suggest_fixes, execute_command, apply_edit, format_document, get_diagnostics, go_to_symbol | Language server code generation: interface stubs, test skeletons, missing methods, mocks |
 | `/lsp-understand` | `[symbol-name \| file-path]` | inspect_symbol, go_to_implementation, find_callers, find_references, get_symbol_source, list_symbols, go_to_symbol | Deep Code Map: type info + implementations + call hierarchy (2-level) + references + source; synthesizes cross-symbol relationships |
 | `/lsp-inspect` | `<file-or-directory> [--checks <types>] [--json] [--top N] [--diff]` | blast_radius, find_references, list_symbols, inspect_symbol, get_diagnostics, find_callers, go_to_definition, get_server_capabilities | Full code quality audit (12 check types): dead symbols, test coverage, silent failures, error wrapping, doc drift, panics, context propagation, unrecovered concurrent entry, unchecked shared state, channel never closed, shared field without sync; batch mode with --top ranking; comparison mode with --diff; blast-radius severity calibration; fix suggestions; confidence tiers (verified/suspected/advisory); result persistence via inspect://last resource |
-| `/lsp-architecture` | `[workspace-root-path]` | start_lsp, list_symbols, blast_radius, detect_lsp_servers, find_symbol | Project-level architecture overview: language distribution, package map (capped at 30), entry points, hotspots (top 10 by reference count), dependency flow. Read-only. |
-| `/lsp-onboard` | `[workspace-root-path]` | start_lsp, detect_lsp_servers, list_symbols, find_symbol, blast_radius, run_build, run_tests, get_diagnostics, get_editing_context | First-session project onboarding: detect languages, build system, entry points, package map, hotspots, diagnostics baseline. Produces a structured project profile. |
+| `/lsp-architecture` | `[workspace-root-path]` | list_symbols, blast_radius, detect_lsp_servers, find_symbol | Project-level architecture overview: language distribution, package map (capped at 30), entry points, hotspots (top 10 by reference count), dependency flow. Read-only. |
+| `/lsp-onboard` | `[workspace-root-path]` | detect_lsp_servers, list_symbols, find_symbol, blast_radius, run_build, run_tests, get_diagnostics, get_editing_context | First-session project onboarding: detect languages, build system, entry points, package map, hotspots, diagnostics baseline. Produces a structured project profile. |
 | `/lsp-concurrency-audit` | `[type-name]` | find_callers, blast_radius, list_symbols, inspect_symbol, find_references | Field-level concurrency safety audit: maps all fields on a type, traces concurrent access via find_callers(cross_concurrent) + blast_radius(sync_guarded), classifies each field as SAFE/UNSAFE/WRITE-CONCURRENT/READ-ONLY. Language-agnostic across 4 concurrency families. |
 
 **User-facing reference:** `docs/skills.md` (one-page skill catalog with usage examples and trigger conditions)
@@ -507,7 +512,7 @@ warnings: [roots that failed indexing]
 | Dart | `dart` | passing | Ships with Dart SDK; `brew install dart` |
 | MongoDB | `mongodb-language-server` | investigating | extracted from vscode VSIX at `dist/languageServer.js`; mongo:7 service container |
 
-**Tier 1 (Core 4 tools):** `start_lsp`, `open_document`, `get_diagnostics`, `inspect_symbol`, verified for all 30 languages
+**Tier 1 (Core 3 tools):** `open_document`, `get_diagnostics`, `inspect_symbol`, verified for all 30 languages (workspace init via `--workspace` CLI flag, not a tool call)
 **Tier 2 (Extended 34 tools):** verified per-language; coverage varies by server capabilities
 
 ### CI Tool Coverage Matrix (Tier 2)
@@ -642,7 +647,7 @@ Language servers like pyright (Python) and tsserver (TypeScript) need sustained 
 
 **How it works:**
 
-1. `start_lsp` with `language_id="python"` or `"typescript"` auto-detects that a daemon is needed
+1. Workspace bootstrap with `--language python` or `--language typescript` (or auto-init for those languages) auto-detects that a daemon is needed
 2. A broker subprocess (`agent-lsp daemon-broker`) spawns, starts pyright, indexes the workspace
 3. Agent-lsp connects via Unix socket, queries are proxied to pyright through the broker
 4. Subsequent sessions connect to the same warm daemon instantly (no re-indexing)
@@ -872,7 +877,7 @@ Server-initiated MCP notifications that inform the agent about state changes wit
 
 ### Status
 
-Shipped. Both waves complete: notification infrastructure (`internal/notify/`) and MCP server wiring (`cmd/agent-lsp/notifications.go`). All four channels are wired automatically on `start_lsp`.
+Shipped. Both waves complete: notification infrastructure (`internal/notify/`) and MCP server wiring (`cmd/agent-lsp/notifications.go`). All four channels are wired automatically once the workspace is initialized (via `--workspace` at startup or auto-init).
 
 ---
 
@@ -908,7 +913,7 @@ Features that actively guide agents toward using the correct MCP tools instead o
 |---------|-------------|
 | **Disallowed reasoning patterns** | Claude Code init rules include a "use this, not that" table (e.g., "find all usages: use `find_references`, not Grep"). Provider-agnostic Instructions use softer "prefer these tools" language. |
 | **Task-to-tool mapping table** | 10-entry task-to-tool mapping in the MCP Instructions string. Claude Code rules files include a full comparison table with "Not this" column. |
-| **Recovery-oriented error messages** | Symbol resolution errors suggest `list_symbols`. `safe_delete_symbol` with references suggests `find_references` to see callers. `CheckInitialized` suggests `start_lsp`. |
+| **Recovery-oriented error messages** | Symbol resolution errors suggest `list_symbols`. `safe_delete_symbol` with references suggests `find_references` to see callers. `CheckInitialized` suggests relaunching with `--workspace`. |
 | **Cross-referencing in tool descriptions** | Tools suggest related tools where applicable. `apply_edit` recommends `replace_symbol_body` for full function replacements and `preview_edit` before applying. `find_references` recommends `safe_delete_symbol` for zero-reference symbols and `blast_radius` for blast-radius analysis. `suggest_fixes` points to `/lsp-fix-all` skill. `rename_symbol` recommends `find_references` before renaming exports. |
 | **"No verification needed" assertions** | `preview_edit` description states: "If net_delta is 0, the edit is safe to apply without further verification." Reduces unnecessary follow-up tool calls after clean previews. |
 
@@ -1211,7 +1216,7 @@ Rust, Java, C#, Kotlin, Dart, Scala, Lua, Elixir, Clojure, Zig, Haskell, Swift
 
 - **Persistent session:** LSP subprocess stays warm across all requests
 - **Multi-server routing:** single process routes by file extension/language ID; `ClientForFile` linear scan, first match wins
-- **Auto-init:** `clientForFileWithAutoInit` — if no `start_lsp` called, walks up from file path to find workspace root and starts automatically
+- **Auto-init:** `clientForFileWithAutoInit` — if `--workspace` was not set at startup, walks up from file path to find workspace root and starts automatically
 - **Auto-watch:** fsnotify, always-on, 150ms debounce; exclusions: `.git`, `node_modules`, `target`, `build`, `dist`, `vendor`, `__pycache__`, `.venv`, `venv`, dot-prefixed dirs; `addWatcherRoot` for `add_workspace_folder` (adds to live watcher, does not restart)
 - **`stopWatcher`:** closes stop channel, triggers final flush before goroutine exits; called during `Shutdown` and at start of each `startWatcher` on reinit
 - **Speculative execution:** isolated in-memory session layer on top of LSP

@@ -1,5 +1,5 @@
 // tools_workspace.go defines the MCP tool registrations for workspace and
-// lifecycle operations: start_lsp, restart_lsp, open/close_document,
+// lifecycle operations: restart_lsp, open/close_document,
 // get_diagnostics, apply_edit, format_document, format_range, execute_command,
 // did_change_watched_files, detect_lsp_servers, and set_log_level.
 //
@@ -15,25 +15,14 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"github.com/blackwell-systems/agent-lsp/internal/audit"
-	"github.com/blackwell-systems/agent-lsp/internal/lsp"
 	"github.com/blackwell-systems/agent-lsp/internal/tools"
-	"github.com/blackwell-systems/agent-lsp/internal/types"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // Workspace/lifecycle tool arg types.
-
-type StartLspArgs struct {
-	RootDir             string  `json:"root_dir" jsonschema:"Workspace root directory containing the project (e.g. directory with go.mod, package.json)"`
-	LanguageID          string  `json:"language_id,omitempty" jsonschema:"Language server to start (e.g. go, typescript, rust). Optional; auto-detected"`
-	Connect             string  `json:"connect,omitempty" jsonschema:"Connect to an already-running language server at this TCP address (e.g. localhost:9999) instead of spawning a new process. Reuses the existing server's warm index. Supported by gopls (gopls -listen=:9999) and some other servers."`
-	ReadyTimeoutSeconds float64 `json:"ready_timeout_seconds,omitempty" jsonschema:"If > 0, block until all $/progress workspace-indexing tokens complete or this many seconds elapse. Useful for servers like jdtls that index asynchronously after initialize."`
-	Scope               string  `json:"scope,omitempty" jsonschema:"Limit indexing to specific subdirectories. Accepts a path string or array of paths relative to root_dir. Generates a temporary language-server config (pyrightconfig.json, tsconfig.json) that restricts analysis scope. Use on large monorepos to prevent reference query timeouts."`
-}
 
 type RestartLspArgs struct {
 	RootDir string `json:"root_dir,omitempty" jsonschema:"Optional new workspace root. If omitted, restarts with current root"`
@@ -126,97 +115,6 @@ type ImportCacheArgs struct {
 
 func registerWorkspaceTools(d toolDeps) {
 	addToolWithPhaseCheck(d, &mcp.Tool{
-		Name:        "start_lsp",
-		Description: "Initialize or reinitialize the LSP server with a specific project root directory. Call this before using find_references, inspect_symbol, or get_diagnostics when working in a project different from the one the server was started with. root_dir should be the workspace root (directory containing go.mod, package.json, Cargo.toml, etc.). Optional language_id (e.g. \"go\", \"typescript\", \"rust\") selects a specific configured server in multi-server mode — use this when working in a mixed-language repo to ensure the correct server handles the workspace. If unsure which server is active, call get_server_capabilities first.",
-		Annotations: &mcp.ToolAnnotations{
-			Title:           "Start LSP Server",
-			ReadOnlyHint:    false,
-			IdempotentHint:  true,
-			DestructiveHint: boolPtr(false),
-			OpenWorldHint:   boolPtr(false),
-		},
-	}, func(ctx context.Context, req *mcp.CallToolRequest, args StartLspArgs) (*mcp.CallToolResult, any, error) {
-		// Passive mode: connect to an already-running language server via TCP.
-		if args.Connect != "" {
-			if existing := d.cs.get(); existing != nil {
-				_ = existing.Shutdown(ctx)
-			}
-			client, err := lsp.NewPassiveClient(args.Connect)
-			if err != nil {
-				return makeCallToolResult(types.ErrorResult(fmt.Sprintf("passive connect failed: %s", err))), nil, nil
-			}
-			if err := client.Initialize(ctx, args.RootDir); err != nil {
-				_ = client.Shutdown(ctx)
-				return makeCallToolResult(types.ErrorResult(fmt.Sprintf("passive initialize failed: %s", err))), nil, nil
-			}
-			d.cs.set(client)
-			if d.notifyHub != nil {
-				wireNotificationsToClient(d.notifyHub, client)
-			}
-			return makeCallToolResult(types.TextResult("Connected to existing language server at " + args.Connect)), nil, nil
-		}
-
-		if sm, ok := d.resolver.(*lsp.ServerManager); ok {
-			if args.LanguageID != "" {
-				// Apply workspace scoping before starting the language server.
-				if args.Scope != "" {
-					scopePaths := tools.ParseScopePaths(args.Scope)
-					if len(scopePaths) > 0 {
-						sc, err := lsp.GenerateScopeConfig(args.RootDir, args.LanguageID, scopePaths)
-						if err != nil {
-							return makeCallToolResult(types.ErrorResult(fmt.Sprintf("failed to generate scope config: %s", err))), nil, nil
-						}
-						// Cleanup deferred to client.Shutdown via SetScopeConfig below.
-						defer func() {
-							if c := d.cs.get(); c != nil && sc != nil {
-								c.SetScopeConfig(sc)
-							}
-						}()
-					}
-				}
-				client, err := sm.StartForLanguage(ctx, args.RootDir, args.LanguageID)
-				if err != nil {
-					return makeCallToolResult(types.ErrorResult(err.Error())), nil, nil
-				}
-				d.cs.set(client)
-				if d.notifyHub != nil {
-					wireNotificationsToClient(d.notifyHub, client)
-				}
-				// Block until workspace indexing completes if requested.
-				if args.ReadyTimeoutSeconds > 0 {
-					client.WaitForWorkspaceReadyTimeout(ctx, time.Duration(args.ReadyTimeoutSeconds)*time.Second)
-				}
-				return makeCallToolResult(types.TextResult("LSP server started successfully")), nil, nil
-			}
-			if err := sm.StartAll(ctx, args.RootDir); err != nil {
-				return makeCallToolResult(types.ErrorResult(err.Error())), nil, nil
-			}
-			if c := d.resolver.DefaultClient(); c != nil {
-				d.cs.set(c)
-				if d.notifyHub != nil {
-					wireNotificationsToClient(d.notifyHub, c)
-				}
-			}
-			// Block until workspace indexing completes if requested.
-			// Servers like jdtls emit $/progress tokens during Maven/Gradle
-			// import; waiting here lets start_lsp return only when ready.
-			if args.ReadyTimeoutSeconds > 0 {
-				if c := d.resolver.DefaultClient(); c != nil {
-					c.WaitForWorkspaceReadyTimeout(ctx, time.Duration(args.ReadyTimeoutSeconds)*time.Second)
-				}
-			}
-			return makeCallToolResult(types.TextResult("LSP server started successfully")), nil, nil
-		}
-		r, err := tools.HandleStartLsp(ctx, d.cs.get, d.cs.set, d.serverPath, d.serverArgs, toolArgsToMap(args))
-		if err == nil && d.notifyHub != nil {
-			if c := d.cs.get(); c != nil {
-				wireNotificationsToClient(d.notifyHub, c)
-			}
-		}
-		return makeCallToolResult(r), nil, err
-	})
-
-	addToolWithPhaseCheck(d, &mcp.Tool{
 		Name:        "restart_lsp_server",
 		Description: "Restart the LSP server process. Use this if the LSP server becomes unresponsive or after making significant changes to the project structure. Optionally provide a new root_dir to restart with a different workspace root.",
 		Annotations: &mcp.ToolAnnotations{
@@ -233,7 +131,7 @@ func registerWorkspaceTools(d toolDeps) {
 
 	addToolWithPhaseCheck(d, &mcp.Tool{
 		Name:        "add_workspace_folder",
-		Description: "Add a directory to the LSP workspace, enabling cross-repo references, definitions, and diagnostics. Useful when working across a library and its consumers — after adding the consumer repo, find_references on a library function returns call sites in both repos. Requires start_lsp to have been called first. Language servers that support multi-root workspaces (gopls, rust-analyzer, typescript-language-server) will re-index the new folder automatically.",
+		Description: "Add a directory to the LSP workspace, enabling cross-repo references, definitions, and diagnostics. Useful when working across a library and its consumers — after adding the consumer repo, find_references on a library function returns call sites in both repos. Requires the server to have been started with --workspace, or a prior file-scoped tool call to have triggered auto-init. Language servers that support multi-root workspaces (gopls, rust-analyzer, typescript-language-server) will re-index the new folder automatically.",
 		Annotations: &mcp.ToolAnnotations{
 			Title:           "Add Workspace Folder",
 			ReadOnlyHint:    false,
@@ -319,7 +217,7 @@ func registerWorkspaceTools(d toolDeps) {
 
 	addToolWithPhaseCheck(d, &mcp.Tool{
 		Name:        "get_server_capabilities",
-		Description: "Return the language server's capability map and classify every agent-lsp tool as supported or unsupported based on what the server advertised during initialization. Use this to determine which tools will return results before calling them — saves round trips on servers that don't support certain LSP features (e.g. not all servers support type_hierarchy or inlay_hints). Requires start_lsp to have been called first.",
+		Description: "Return the language server's capability map and classify every agent-lsp tool as supported or unsupported based on what the server advertised during initialization. Use this to determine which tools will return results before calling them — saves round trips on servers that don't support certain LSP features (e.g. not all servers support type_hierarchy or inlay_hints). Requires the server to have been started with --workspace, or a prior file-scoped tool call to have triggered auto-init.",
 		Annotations: &mcp.ToolAnnotations{
 			Title:           "Get Server Capabilities",
 			ReadOnlyHint:    true,
@@ -347,7 +245,7 @@ func registerWorkspaceTools(d toolDeps) {
 
 	addToolWithPhaseCheck(d, &mcp.Tool{
 		Name:        "run_build",
-		Description: "Compile the project at workspace_dir using the detected workspace language. Language-specific dispatch (no arbitrary shell execution): go build ./..., cargo build, tsc --noEmit, mypy . (Python typecheck proxy). Optional path param narrows scope. Returns: { success: bool, errors: [{file, line, column, message}], raw: string }. Does not require start_lsp.",
+		Description: "Compile the project at workspace_dir using the detected workspace language. Language-specific dispatch (no arbitrary shell execution): go build ./..., cargo build, tsc --noEmit, mypy . (Python typecheck proxy). Optional path param narrows scope. Returns: { success: bool, errors: [{file, line, column, message}], raw: string }. Does not require the workspace to have been initialized.",
 		Annotations: &mcp.ToolAnnotations{
 			Title:           "Run Build",
 			ReadOnlyHint:    false,
@@ -361,7 +259,7 @@ func registerWorkspaceTools(d toolDeps) {
 
 	addToolWithPhaseCheck(d, &mcp.Tool{
 		Name:        "run_tests",
-		Description: "Run the test suite for the detected workspace language. Language-specific dispatch: go test -json ./..., cargo test --message-format=json, pytest --tb=json, npm test. Optional path param narrows scope. Test failure locations are LSP-normalized — paste directly into go_to_definition. Returns: { passed: bool, failures: [{file, line, test_name, message, location}], raw: string }. Does not require start_lsp.",
+		Description: "Run the test suite for the detected workspace language. Language-specific dispatch: go test -json ./..., cargo test --message-format=json, pytest --tb=json, npm test. Optional path param narrows scope. Test failure locations are LSP-normalized — paste directly into go_to_definition. Returns: { passed: bool, failures: [{file, line, test_name, message, location}], raw: string }. Does not require the workspace to have been initialized.",
 		Annotations: &mcp.ToolAnnotations{
 			Title:           "Run Tests",
 			ReadOnlyHint:    false,
@@ -375,7 +273,7 @@ func registerWorkspaceTools(d toolDeps) {
 
 	addToolWithPhaseCheck(d, &mcp.Tool{
 		Name:        "get_tests_for_file",
-		Description: "Given a source file path, return the test files that exercise it. Static lookup — no test execution. Go: *_test.go in same directory. Python: test_*.py / *_test.py in same dir and tests/ sibling. TypeScript/JS: *.test.ts, *.spec.ts etc. Rust: returns source file itself (tests inline). Does not require start_lsp.",
+		Description: "Given a source file path, return the test files that exercise it. Static lookup — no test execution. Go: *_test.go in same directory. Python: test_*.py / *_test.py in same dir and tests/ sibling. TypeScript/JS: *.test.ts, *.spec.ts etc. Rust: returns source file itself (tests inline). Does not require the workspace to have been initialized.",
 		Annotations: &mcp.ToolAnnotations{
 			Title:           "Get Tests for File",
 			ReadOnlyHint:    true,
@@ -515,7 +413,7 @@ func registerWorkspaceTools(d toolDeps) {
 
 	addToolWithPhaseCheck(d, &mcp.Tool{
 		Name:        "export_cache",
-		Description: "Export the symbol reference cache as a gzip-compressed artifact for team sharing. The exported file can be committed to the repository (e.g. .agent-lsp/cache.db.gz) so teammates skip cold-start indexing. Requires start_lsp to have been called first.",
+		Description: "Export the symbol reference cache as a gzip-compressed artifact for team sharing. The exported file can be committed to the repository (e.g. .agent-lsp/cache.db.gz) so teammates skip cold-start indexing. Requires the server to have been started with --workspace, or a prior file-scoped tool call to have triggered auto-init.",
 		Annotations: &mcp.ToolAnnotations{
 			Title:           "Export Cache",
 			ReadOnlyHint:    false,
@@ -529,7 +427,7 @@ func registerWorkspaceTools(d toolDeps) {
 
 	addToolWithPhaseCheck(d, &mcp.Tool{
 		Name:        "import_cache",
-		Description: "Import a gzip-compressed cache artifact, replacing the current symbol reference cache. Use this to load a team-shared cache exported via export_cache. Validates database integrity after import. Requires start_lsp to have been called first.",
+		Description: "Import a gzip-compressed cache artifact, replacing the current symbol reference cache. Use this to load a team-shared cache exported via export_cache. Validates database integrity after import. Requires the server to have been started with --workspace, or a prior file-scoped tool call to have triggered auto-init.",
 		Annotations: &mcp.ToolAnnotations{
 			Title:           "Import Cache",
 			ReadOnlyHint:    false,

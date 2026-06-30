@@ -43,7 +43,6 @@ var doctorCapabilityMap = []doctorCapabilityEntry{
 
 // alwaysAvailableDoctorTools are tools that do not require a server capability.
 var alwaysAvailableDoctorTools = []string{
-	"start_lsp",
 	"restart_lsp_server",
 	"open_document",
 	"close_document",

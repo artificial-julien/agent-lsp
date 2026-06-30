@@ -18,17 +18,11 @@ func BuiltinSkills() []*SkillPhaseConfig {
 	}
 }
 
-// lsp-rename: 3 phases (prerequisites -> preview -> execute)
+// lsp-rename: 2 phases (preview -> execute)
 func skillRename() *SkillPhaseConfig {
 	return &SkillPhaseConfig{
 		SkillName: "lsp-rename",
 		Phases: []PhaseDefinition{
-			{
-				Name:        "prerequisites",
-				Description: "Initialize LSP if needed",
-				Allowed:     []string{"start_lsp"},
-				Forbidden:   nil,
-			},
 			{
 				Name:        "preview",
 				Description: "Locate symbol, validate rename, enumerate references, dry-run",
@@ -159,7 +153,6 @@ func skillSafeEdit() *SkillPhaseConfig {
 				Name:        "setup",
 				Description: "Open files and capture baseline diagnostics",
 				Allowed: []string{
-					"start_lsp",
 					"open_document",
 					"get_diagnostics",
 				},
@@ -240,7 +233,6 @@ func skillVerify() *SkillPhaseConfig {
 				Name:        "diagnostics",
 				Description: "Layer 1: collect LSP diagnostics for changed files",
 				Allowed: []string{
-					"start_lsp",
 					"get_diagnostics",
 				},
 				Forbidden: []string{

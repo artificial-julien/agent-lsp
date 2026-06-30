@@ -171,8 +171,6 @@ If `apply_edit` failed mid-loop, append:
 
 ## Prerequisites
 
-LSP must be running for the target workspace. If not yet initialized, call
-`mcp__lsp__start_lsp` with the workspace root before proceeding.
-
-Auto-init note: agent-lsp supports workspace auto-inference from file paths.
-Explicit `start_lsp` is only needed when switching workspace roots.
+LSP must be running for the target workspace. The agent-lsp server must be
+launched with `--workspace` pointing at the project root, or have
+auto-initialized from an earlier file-scoped tool call.

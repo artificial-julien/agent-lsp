@@ -3,7 +3,7 @@ name: lsp-architecture
 description: Generate a structural architecture overview of a codebase: languages, package map, entry points, dependency graph, and hotspots. One call for the big picture.
 argument-hint: "[workspace-root-path]"
 user-invocable: true
-allowed-tools: mcp__lsp__start_lsp mcp__lsp__list_symbols mcp__lsp__blast_radius mcp__lsp__detect_lsp_servers mcp__lsp__find_symbol
+allowed-tools: mcp__lsp__list_symbols mcp__lsp__blast_radius mcp__lsp__detect_lsp_servers mcp__lsp__find_symbol
 license: MIT
 compatibility: Requires the agent-lsp MCP server (github.com/blackwell-systems/agent-lsp)
 metadata:
@@ -39,15 +39,9 @@ These limits are strict constraints. Never exceed them:
 
 ## Step 0 — Initialize
 
-If LSP is not yet running, start it with the workspace root:
-
-```
-mcp__lsp__start_lsp({
-  "workspace_root": "<workspace-root>"
-})
-```
-
-Then detect which language servers are available:
+The agent-lsp server must already be running for this workspace — launched
+with `--workspace <workspace-root>`, or auto-initialized from an earlier
+file-scoped tool call. Then detect which language servers are available:
 
 ```
 mcp__lsp__detect_lsp_servers({
@@ -243,7 +237,7 @@ edge.
 Goal: architecture overview of /home/user/agent-lsp
 
 Step 0 — Initialize
-  start_lsp: workspace_root="/home/user/agent-lsp"
+  (server launched with --workspace /home/user/agent-lsp)
   detect_lsp_servers:
   → Go (gopls): *.go
   → detected 1 language server

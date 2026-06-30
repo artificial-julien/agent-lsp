@@ -42,6 +42,14 @@ func main() {
 		fmt.Println("  agent-lsp --config /path/to/config.json          Config file mode")
 		fmt.Println("  agent-lsp --http [--port 8080] [lsp-args...]     HTTP+SSE transport")
 		fmt.Println("  agent-lsp                                        Auto-detect servers")
+		fmt.Println("  agent-lsp --workspace /path/to/project [...]     Eager workspace init at startup")
+		fmt.Println("")
+		fmt.Println("Workspace flags (require --workspace):")
+		fmt.Println("  --workspace <path>        Initialize the LSP server for this root at startup")
+		fmt.Println("  --language <id>           Select a specific configured server (multi-server mode)")
+		fmt.Println("  --connect <host:port>     Attach to an already-running language server via TCP")
+		fmt.Println("  --ready-timeout <secs>    Block at startup until workspace indexing completes")
+		fmt.Println("  --scope <path[,path...]>  Limit indexing to specific subdirectories")
 		fmt.Println("")
 		fmt.Println("Commands:")
 		fmt.Println("  agent-lsp init       Auto-detect servers and configure your AI tool")
@@ -98,6 +106,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "usage (config file):    agent-lsp --config /path/to/lsp-mcp.json")
 		fmt.Fprintln(os.Stderr, "usage (auto-detect):    agent-lsp")
 		fmt.Fprintln(os.Stderr, "usage (http mode):      agent-lsp --http [--port 8080] [--listen-addr 127.0.0.1] [lsp-args...]  # set AGENT_LSP_TOKEN env var for auth")
+		fmt.Fprintln(os.Stderr, "usage (eager init):     agent-lsp --workspace /path/to/project [--language go] [--connect host:port] [--ready-timeout 30] [--scope path[,path...]] [lsp-args...]")
 		os.Exit(1)
 	}
 
@@ -160,8 +169,19 @@ func main() {
 		os.Exit(0)
 	}()
 
+	var bootstrap *workspaceBootstrap
+	if parsed.Workspace != "" {
+		bootstrap = &workspaceBootstrap{
+			Workspace:           parsed.Workspace,
+			Language:            parsed.Language,
+			Connect:             parsed.Connect,
+			ReadyTimeoutSeconds: parsed.ReadyTimeoutSeconds,
+			Scope:               parsed.Scope,
+		}
+	}
+
 	// Run the MCP server with panic recovery.
-	err = runWithRecovery(ctx, resolver, registry, serverPath, serverArgs, parsed.HTTPMode, parsed.HTTPPort, parsed.HTTPToken, parsed.HTTPListenAddr, parsed.HTTPNoAuth, parsed.AuditLogPath)
+	err = runWithRecovery(ctx, resolver, registry, serverPath, serverArgs, parsed.HTTPMode, parsed.HTTPPort, parsed.HTTPToken, parsed.HTTPListenAddr, parsed.HTTPNoAuth, parsed.AuditLogPath, bootstrap)
 
 	// Always shut down LSP clients on exit, regardless of how we got here.
 	// This prevents orphaned gopls/pyright processes when the MCP transport
@@ -179,7 +199,7 @@ func main() {
 }
 
 // runWithRecovery wraps server.Run with a deferred recover to catch panics.
-func runWithRecovery(ctx context.Context, resolver lsp.ClientResolver, registry *extensions.ExtensionRegistry, serverPath string, serverArgs []string, httpMode bool, httpPort int, httpToken string, httpListenAddr string, httpNoAuth bool, auditLogPath string) (runErr error) {
+func runWithRecovery(ctx context.Context, resolver lsp.ClientResolver, registry *extensions.ExtensionRegistry, serverPath string, serverArgs []string, httpMode bool, httpPort int, httpToken string, httpListenAddr string, httpNoAuth bool, auditLogPath string, bootstrap *workspaceBootstrap) (runErr error) {
 	defer func() {
 		if r := recover(); r != nil {
 			logging.Log(logging.LevelError, fmt.Sprintf("panic recovered: %v", r))
@@ -193,5 +213,5 @@ func runWithRecovery(ctx context.Context, resolver lsp.ClientResolver, registry 
 			_ = resolver.Shutdown(shutdownCtx)
 		}
 	}()
-	return Run(ctx, resolver, registry, serverPath, serverArgs, httpMode, httpPort, httpToken, httpListenAddr, httpNoAuth, auditLogPath)
+	return Run(ctx, resolver, registry, serverPath, serverArgs, httpMode, httpPort, httpToken, httpListenAddr, httpNoAuth, auditLogPath, bootstrap)
 }

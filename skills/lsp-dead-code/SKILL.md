@@ -43,15 +43,8 @@ manually before deleting anything. See the Caveats section below.
 
 ## Prerequisites
 
-If LSP is not yet initialized, call `mcp__lsp__start_lsp` with the
-workspace root first:
-
-```
-mcp__lsp__start_lsp({ "root_dir": "/your/workspace" })
-```
-
-agent-lsp supports auto-inference from file paths, so explicit start is
-only required when switching workspaces or on a cold session.
+The agent-lsp server must be launched with `--workspace` pointing at the
+project root, or have auto-initialized from an earlier file-scoped tool call.
 
 ## Step 0 — Verify indexing is complete (mandatory)
 

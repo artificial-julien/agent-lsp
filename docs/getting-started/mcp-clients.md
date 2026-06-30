@@ -89,10 +89,12 @@ See [Docker documentation](../../DOCKER.md) for containerized deployments.
 
 ## Verifying the Connection
 
-After configuring, test with any tool:
+After configuring, test with any tool. The workspace must be initialized at
+launch via the `--workspace` CLI flag passed to the agent-lsp binary above —
+confirm it took effect:
 
 ```
-Use the start_lsp tool to initialize the workspace at /path/to/your/project
+Use the get_server_capabilities tool to check the language server is ready
 ```
 
-If the language server starts successfully, agent-lsp is connected and ready.
+If the language server responds successfully, agent-lsp is connected and ready.

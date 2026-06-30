@@ -273,10 +273,7 @@ func TestRenameSkill_FullWorkflow(t *testing.T) {
 	tracker := NewTracker(BuiltinSkills(), nil)
 	tracker.ActivateSkill("lsp-rename", ModeBlock)
 
-	// Phase: prerequisites
-	assertAllowed(t, tracker, "start_lsp")
-
-	// Phase: preview (auto-advance from prerequisites)
+	// Phase: preview (starting phase)
 	assertAllowed(t, tracker, "go_to_symbol")
 	if s := tracker.Status(); s.CurrentPhase != "preview" {
 		t.Fatalf("expected preview phase, got %s", s.CurrentPhase)

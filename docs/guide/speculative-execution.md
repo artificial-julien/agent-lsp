@@ -7,13 +7,18 @@
 
 ## Prerequisites
 
-Call `start_lsp` with `root_dir` set to your workspace before using any simulation tools. The language server must be initialized and pointing at the correct workspace root for diagnostics to be meaningful.
+The agent-lsp server must be launched with `--workspace` pointing at your
+workspace before using any simulation tools. The language server must be
+initialized and pointing at the correct workspace root for diagnostics to be
+meaningful.
 
-```json
-{ "root_dir": "/your/workspace" }
+```bash
+agent-lsp --workspace /your/workspace go gopls
 ```
 
-Simulation tools create sessions on the currently-running language server. If `start_lsp` has not been called (or was called with a different workspace), session results will be empty or incorrect.
+Simulation tools create sessions on the currently-running language server. If
+the workspace was never initialized (or was initialized against a different
+root), session results will be empty or incorrect.
 
 ---
 
@@ -28,8 +33,6 @@ All `start_line`, `start_column`, `end_line`, and `end_column` parameters are **
 The simplest path: use `preview_edit` for a single speculative edit. It handles the full session lifecycle internally. No session ID to track, file on disk is never modified.
 
 ```
-start_lsp(root_dir="/your/workspace")
-
 preview_edit(
   workspace_root="/your/workspace",
   language="go",

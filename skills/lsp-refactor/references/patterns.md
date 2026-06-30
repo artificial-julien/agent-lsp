@@ -31,13 +31,14 @@ Use `list_symbols` or `go_to_symbol` first to get the line, then pass
 **Omitting the args** (or passing 0 for both) falls back to full-file search —
 all existing callers are unaffected.
 
-## start_lsp Guard Pattern
+## Workspace Initialization Guard Pattern
 
 Every skill that calls LSP tools SHOULD include a guard:
-"If LSP is not yet initialized, call start_lsp with the workspace root first."
+"The agent-lsp server must be launched with --workspace pointing at the
+project root, or have auto-initialized from an earlier file-scoped tool call."
 
-Auto-init note: agent-lsp supports workspace auto-inference from file paths.
-Explicit start_lsp only needed when switching workspace roots.
+Auto-init note: agent-lsp supports workspace auto-inference from file paths
+once a workspace-scoped tool call happens within a known project root.
 
 ## Diagnostic Diff Output Format
 

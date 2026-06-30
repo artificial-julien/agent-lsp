@@ -3,7 +3,7 @@ name: lsp-onboard
 description: First-session project onboarding. Explores the project structure, detects build system, test runner, entry points, and key architecture patterns. Produces a structured project profile the agent can reference throughout the session.
 argument-hint: "[workspace-root-path]"
 user-invocable: true
-allowed-tools: mcp__lsp__start_lsp mcp__lsp__detect_lsp_servers mcp__lsp__list_symbols mcp__lsp__find_symbol mcp__lsp__blast_radius mcp__lsp__run_build mcp__lsp__run_tests mcp__lsp__get_diagnostics mcp__lsp__get_editing_context
+allowed-tools: mcp__lsp__detect_lsp_servers mcp__lsp__list_symbols mcp__lsp__find_symbol mcp__lsp__blast_radius mcp__lsp__run_build mcp__lsp__run_tests mcp__lsp__get_diagnostics mcp__lsp__get_editing_context
 license: MIT
 compatibility: Requires the agent-lsp MCP server (github.com/blackwell-systems/agent-lsp)
 metadata:
@@ -41,14 +41,11 @@ mcp__lsp__detect_lsp_servers({ "workspace_dir": "<root>" })
 Record which languages are present and which servers are available.
 This tells you what the project is built with.
 
-## Step 2: Initialize and verify
+## Step 2: Verify initialization
 
-```
-mcp__lsp__start_lsp({ "root_dir": "<root>" })
-```
-
-Wait for initialization. Call `list_symbols` on one key file to verify
-the workspace is indexed.
+The agent-lsp server must already be running for `<root>` — launched with
+`--workspace <root>`, or auto-initialized from an earlier file-scoped tool
+call. Call `list_symbols` on one key file to verify the workspace is indexed.
 
 ## Step 3: Identify entry points
 

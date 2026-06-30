@@ -135,7 +135,7 @@ The gap between what clangd provides and what the broader toolchain offers is la
 | **Config file format** | Planned | `~/.agent-lsp.json` or `agent-lsp.json` project file for complex setups with per-server options |
 | **Continue.dev config support** | Planned | `agent-lsp init` currently skips Continue.dev; it uses a different config format than `mcpServers` |
 | **Skills as MCP prompts** | **Shipped** | Expose all 24 skills via `prompts/list` and `prompts/get` so any MCP client (Cursor, Windsurf, etc.) can discover and invoke them, not just Claude Code. `prompts/list` returns short descriptions (minimal context cost); full workflow instructions load on demand via `prompts/get`. Skills continue to work as Claude Code slash commands in parallel. |
-| **Proactive server notifications** | **Shipped** | Server-initiated MCP notifications across four channels: (1) diagnostic changes (2s debounce), (2) workspace ready (one-shot on indexing complete), (3) process health (crash/recovery), (4) stale references (3s debounce on file changes). Hub coordinator in `internal/notify/`, MCP wiring in `cmd/agent-lsp/notifications.go`. All channels wired automatically on `start_lsp`. |
+| **Proactive server notifications** | **Shipped** | Server-initiated MCP notifications across four channels: (1) diagnostic changes (2s debounce), (2) workspace ready (one-shot on indexing complete), (3) process health (crash/recovery), (4) stale references (3s debounce on file changes). Hub coordinator in `internal/notify/`, MCP wiring in `cmd/agent-lsp/notifications.go`. All channels wired automatically once the workspace is initialized (via `--workspace` at startup or auto-init). |
 
 ### Context and efficiency
 
@@ -209,7 +209,7 @@ Agents default to built-in tools (Read, Grep, Edit) over MCP tools even when the
 |---------|--------|-------------|
 | **Disallowed reasoning patterns** | **Shipped** | Claude Code init rules include a "use this, not that" table (e.g., "find all usages: use `find_references`, not Grep"). Provider-agnostic Instructions use softer "prefer these tools" language. |
 | **Task-to-tool mapping table** | **Shipped** | 10-entry task-to-tool mapping in the MCP Instructions string. Claude Code rules files include a full comparison table with "Not this" column. |
-| **Recovery-oriented error messages** | **Shipped** | Symbol resolution errors suggest `list_symbols`. `safe_delete_symbol` with references suggests `find_references` to see callers. `CheckInitialized` suggests `start_lsp`. |
+| **Recovery-oriented error messages** | **Shipped** | Symbol resolution errors suggest `list_symbols`. `safe_delete_symbol` with references suggests `find_references` to see callers. `CheckInitialized` suggests relaunching with `--workspace`. |
 | **Graceful degradation on large results** | Planned | Return shortened summaries (symbol names and file paths only) instead of failing when output exceeds size limits. Lets the agent refine its query instead of hitting a wall. |
 | **"No verification needed" assertions** | **Shipped** | `preview_edit` description states: "If net_delta is 0, the edit is safe to apply without further verification." Reduces unnecessary follow-up tool calls after clean previews. |
 | **Claude Code suggestion hook** | Exploring | Optional hook that suggests (not blocks) agent-lsp tools when the agent uses grep/read for tasks that LSP handles better (e.g., finding references, getting type info). Non-blocking: logs a suggestion, does not deny the tool call. Must not interfere with non-code tasks (reading configs, markdown, logs). May not be worth the friction. |
@@ -298,7 +298,7 @@ Current skills are oriented around modifying existing code. These skills target 
 |-------|-------------|
 | `/lsp-inspect` | Full code quality audit for a file or package. Composes `blast_radius` (batch dead symbol + test coverage), `find_references` (per-symbol verification), `get_diagnostics` (error detection), and LLM reasoning checks (silent failures, error wrapping, doc drift, coverage gaps). Produces a severity-tiered findings report. Replaces the external `agentskills-code-inspector` with a first-party skill that has direct access to the warm LSP session. Language-agnostic: works with any configured language server. |
 
-Rationale: The inspector workflow was previously a separate repo that orchestrated agent-lsp's tools via MCP round-trips. Shipping it as a bundled skill eliminated: (1) separate installation, (2) MCP permission setup for background agents, (3) warmup gate complexity, (4) redundant `start_lsp` calls. The mechanical checks (`dead_symbol`, `test_coverage`) use `blast_radius` directly. The reasoning checks (`silent_failure`, `error_wrapping`, `doc_drift`) are LLM-driven heuristics defined in the skill markdown. `/lsp-inspect` is now the 21st shipped skill.
+Rationale: The inspector workflow was previously a separate repo that orchestrated agent-lsp's tools via MCP round-trips. Shipping it as a bundled skill eliminated: (1) separate installation, (2) MCP permission setup for background agents, (3) warmup gate complexity, (4) redundant workspace re-initialization. The mechanical checks (`dead_symbol`, `test_coverage`) use `blast_radius` directly. The reasoning checks (`silent_failure`, `error_wrapping`, `doc_drift`) are LLM-driven heuristics defined in the skill markdown. `/lsp-inspect` is now the 21st shipped skill.
 
 ### Skill composition
 
@@ -379,17 +379,17 @@ agent-lsp already works with any IDE that has an MCP client (VS Code via Continu
 
 ### Passive mode (connect to existing language servers)
 
-The `connect` parameter on `start_lsp` connects to an already-running language server via TCP instead of spawning a duplicate process. In IDE environments where gopls/pyright/rust-analyzer is already running and indexed, passive mode eliminates double-indexing and double memory usage.
+The `--connect` CLI flag connects to an already-running language server via TCP instead of spawning a duplicate process. In IDE environments where gopls/pyright/rust-analyzer is already running and indexed, passive mode eliminates double-indexing and double memory usage.
 
-```json
-{ "tool": "start_lsp", "args": { "root_dir": "/project", "connect": "localhost:9999" } }
+```bash
+agent-lsp --workspace /project --connect localhost:9999
 ```
 
 Language servers that support multi-client TCP connections (gopls via `gopls -listen=:9999`, clangd, etc.) share their warm index with agent-lsp. No IDE plugin required.
 
 | Feature | Status | Description |
 |---------|--------|-------------|
-| **`connect` parameter on `start_lsp`** | **Shipped** | Connect to an existing language server via TCP (e.g. `gopls -listen=:9999`) instead of spawning a new process. Reuses the IDE's warm index with zero duplicate memory. |
+| **`--connect` flag** | **Shipped** | Connect to an existing language server via TCP (e.g. `gopls -listen=:9999`) instead of spawning a new process. Reuses the IDE's warm index with zero duplicate memory. |
 | **Shared index** | **Shipped** | Passive mode reuses the IDE's warm language server index; no duplicate indexing or memory overhead. |
 
 ### IDE extensions
@@ -408,7 +408,7 @@ Instrument the existing test suite to capture per-language timing data on every 
 
 | Metric | How | Where |
 |--------|-----|-------|
-| Server init time | `start_lsp` to first successful response | Existing multi-lang tests |
+| Server init time | Workspace bootstrap to first successful response | Existing multi-lang tests |
 | Diagnostic settle time | `open_document` to `get_diagnostics` returning stable results | Existing multi-lang tests |
 | Speculative execution confidence | `confidence` field from `preview_edit` (`high`/`partial`/`eventual`) | New speculative test per language |
 | Speculative round-trip time | `preview_edit` call to response | New speculative test per language |
@@ -837,7 +837,7 @@ See [docs/../guide/phase-enforcement.md](../guide/phase-enforcement.md) for the 
 |---------|--------|-------------|
 | **LSP server mode (proxy architecture)** | Planned | Expose agent-lsp as an LSP server that editors connect to directly, not just an MCP server for AI agents. Today agent-lsp is a client of gopls/pyright; in this mode it becomes a transparent proxy that sits between the editor and the language server, intercepting and enriching the LSP stream. Standard LSP requests (hover, go-to-definition, completions) pass through to the real language server. agent-lsp injects its own capabilities on top: (1) speculative execution results surfaced as LSP diagnostics (the editor shows "this edit would introduce 3 errors" inline), (2) blast-radius annotations as code lenses ("42 callers" above each exported function), (3) skill-driven refactors exposed as code actions (right-click a function, select "Safe Refactor" which runs the full /lsp-refactor workflow), (4) dead-symbol detection as dimmed/unused diagnostics. The editor gets agent-lsp's intelligence natively without MCP or an AI agent in the loop. This opens a second market: developers who want agent-lsp's analysis but use traditional editors (VS Code, Neovim, Helix, Emacs) without an AI agent. Implementation: agent-lsp listens on a port or stdio as an LSP server (using Go's `gopls/internal/protocol` types or a lightweight LSP server library), proxies all requests to the real language server, and intercepts responses to enrich them. The persistent cache (Layer 3) serves the enrichment data without re-querying. Inspired by lsp-ai's architecture (3.2K stars, Rust) which proved editors will connect to a proxy language server that adds capabilities. This is a v2.0 architectural shift, not a feature addition. |
 | **Observability** | Planned | Metrics (requests/sec, latency per tool, error rate) for production deployments, valuable for teams running agent-lsp as shared infrastructure |
-| **Persistent knowledge graph** | **Shipped** (reference cache layer) | Language-agnostic infrastructure layer below the LSP clients. Caches LSP-derived data (symbol references, call hierarchies, type relationships, diagnostic baselines, clone fingerprints) in a persistent SQLite store. Schema is language-agnostic: a Go function calling a Python function via cross-repo lives in the same graph. This layer is the foundation for `detect_changes`, `/lsp-architecture`, near-clone detection, and the team-shared index artifact. Implementation: pure Go SQLite (`modernc.org/sqlite`) initially; CGo acceleration (`mattn/go-sqlite3` + C libraries) if clone detection or semantic search require bulk computation at scale. The server/concurrency/protocol layer stays pure Go; only compute-intensive graph operations would use C under the hood. **Lifecycle:** Storage at `~/.agent-lsp/cache/<workspace-hash>/graph.db`, created on first `start_lsp`. Population is opportunistic: every LSP response (`find_references`, `blast_radius`, `list_symbols`) is cached as a side effect, no separate index step. Invalidation via file watcher: on file change, evict cached entries for that file plus transitive dependents (if known from cached call graph); next query re-queries the LSP server and re-caches. Staleness guard: on session start, check `max(cached_at)`; if older than configurable threshold, invalidate all and repopulate organically. Corruption handling: SQLite WAL mode for crash safety; on open, `PRAGMA integrity_check`; if corrupted, delete and start fresh (cache is disposable). Cleanup: `agent-lsp cleanup` removes caches for workspaces that no longer exist on disk; daemon auto-scans on startup. Size management: configurable max cache size (default 500MB), LRU eviction by workspace. The cache is not mandatory: agent-lsp works without it (queries LSP directly, like today). Missing, corrupted, or stale cache falls back to existing behavior transparently. |
+| **Persistent knowledge graph** | **Shipped** (reference cache layer) | Language-agnostic infrastructure layer below the LSP clients. Caches LSP-derived data (symbol references, call hierarchies, type relationships, diagnostic baselines, clone fingerprints) in a persistent SQLite store. Schema is language-agnostic: a Go function calling a Python function via cross-repo lives in the same graph. This layer is the foundation for `detect_changes`, `/lsp-architecture`, near-clone detection, and the team-shared index artifact. Implementation: pure Go SQLite (`modernc.org/sqlite`) initially; CGo acceleration (`mattn/go-sqlite3` + C libraries) if clone detection or semantic search require bulk computation at scale. The server/concurrency/protocol layer stays pure Go; only compute-intensive graph operations would use C under the hood. **Lifecycle:** Storage at `~/.agent-lsp/cache/<workspace-hash>/graph.db`, created on first workspace initialization. Population is opportunistic: every LSP response (`find_references`, `blast_radius`, `list_symbols`) is cached as a side effect, no separate index step. Invalidation via file watcher: on file change, evict cached entries for that file plus transitive dependents (if known from cached call graph); next query re-queries the LSP server and re-caches. Staleness guard: on session start, check `max(cached_at)`; if older than configurable threshold, invalidate all and repopulate organically. Corruption handling: SQLite WAL mode for crash safety; on open, `PRAGMA integrity_check`; if corrupted, delete and start fresh (cache is disposable). Cleanup: `agent-lsp cleanup` removes caches for workspaces that no longer exist on disk; daemon auto-scans on startup. Size management: configurable max cache size (default 500MB), LRU eviction by workspace. The cache is not mandatory: agent-lsp works without it (queries LSP directly, like today). Missing, corrupted, or stale cache falls back to existing behavior transparently. |
 | **`detect_changes` tool** | **Shipped** | Single-call "what did I break?" workflow. Runs `git diff` to identify changed files, feeds them to `blast_radius`, returns affected symbols with risk classification. Eliminates the manual step of identifying which files to analyze. Inspired by codebase-memory-mcp's `detect_changes`. |
 | **`/lsp-architecture` skill** | **Shipped** | Project-level architecture overview in one call. Runs `list_symbols` across all packages, synthesizes package dependency graph, entry points, layer structure, and hotspots (files with highest fan-out/fan-in). Currently `/lsp-understand` only does per-file analysis. |
 | **Near-clone detection in `/lsp-inspect`** | Planned | New check type `duplicate_semantics` that identifies functions with high structural similarity. Uses AST-level comparison (shared statement patterns, parameter shapes) rather than text similarity. Surfaces "these two functions are 90% identical, consider extracting a shared helper." |
@@ -861,7 +861,7 @@ See [docs/../guide/phase-enforcement.md](../guide/phase-enforcement.md) for the 
 
 **Problem:** LSP servers resolve the full type/dependency graph of a workspace. On small-to-medium codebases (up to ~50K lines), this works well: gopls indexes in seconds, pyright in tens of seconds, and all tools return accurate results. On massive codebases (langchain at 136K stars, openclaw, Linux kernel at 28M LOC), full LSP indexing is either too slow (minutes), too memory-intensive (gigabytes), or both. Pyright resolves the full import graph regardless of workspace scoping. gopls loads all packages transitively referenced by the workspace root.
 
-**Current state:** agent-lsp works well up to ~50K lines. The `scope` parameter on `start_lsp` helps with monorepos but doesn't solve the fundamental problem: the language server wants to load everything.
+**Current state:** agent-lsp works well up to ~50K lines. The `--scope` flag helps with monorepos but doesn't solve the fundamental problem: the language server wants to load everything.
 
 ### Three-layer architecture
 
@@ -919,7 +919,7 @@ Full LSP, but scoped to the active package and its direct dependencies instead o
 
 **Limitation:** Cross-package references outside the scope return incomplete results. The knowledge graph (Layer 3) fills this gap with cached data from previous scopes.
 
-**Extends:** The existing `scope` parameter on `start_lsp`. Currently requires the user to specify paths. Selective indexing would auto-detect the scope from the agent's current file.
+**Extends:** The existing `--scope` flag. Currently requires the user to specify paths. Selective indexing would auto-detect the scope from the agent's current file.
 
 ### Layer 3: Persistent knowledge graph (cumulative cache)
 

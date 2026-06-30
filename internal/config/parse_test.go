@@ -678,6 +678,31 @@ func TestParseArgs_MultiArgWithMultipleArgs(t *testing.T) {
 	}
 }
 
+// TestParseArgs_MultiArgWithSpaceSeparatedTrailingArg tests that a bare arg
+// with no colon (e.g. "--stdio" typed space-separated instead of comma-joined)
+// is appended to the previous entry's command rather than rejected.
+func TestParseArgs_MultiArgWithSpaceSeparatedTrailingArg(t *testing.T) {
+	result, err := config.ParseArgs([]string{
+		"python:pyright-langserver",
+		"--stdio",
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if len(result.Config.Servers) != 1 {
+		t.Fatalf("expected 1 server, got %d", len(result.Config.Servers))
+	}
+
+	entry := result.Config.Servers[0]
+	if len(entry.Command) != 2 {
+		t.Fatalf("expected 2 command parts, got %v", entry.Command)
+	}
+	if entry.Command[0] != "pyright-langserver" || entry.Command[1] != "--stdio" {
+		t.Errorf("unexpected command: %v", entry.Command)
+	}
+}
+
 // containsString checks if a string contains a substring.
 func containsString(s, substr string) bool {
 	return len(s) >= len(substr) && (s == substr || len(substr) == 0 ||

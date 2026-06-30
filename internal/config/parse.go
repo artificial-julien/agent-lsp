@@ -29,6 +29,15 @@ type ParseResult struct {
 
 	// Audit log path (--audit-log flag)
 	AuditLogPath string
+
+	// Eager workspace bootstrap fields (--workspace and friends). When Workspace
+	// is non-empty, the server initializes the LSP client at startup instead of
+	// lazily via auto-init, and the workspace is locked for the process lifetime.
+	Workspace           string
+	Language            string
+	Connect             string
+	ReadyTimeoutSeconds float64
+	Scope               string
 }
 
 // extensionMap maps language IDs to their file extensions.
@@ -74,11 +83,47 @@ func ParseArgs(args []string) (ParseResult, error) {
 	httpListenAddr := "127.0.0.1"
 	var httpNoAuth bool
 	var auditLogPath string
+	var workspace, language, connect, scope string
+	var readyTimeoutSeconds float64
 	remainder := make([]string, 0, len(args))
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "--http":
 			httpMode = true
+		case "--workspace":
+			if i+1 >= len(args) {
+				return ParseResult{}, fmt.Errorf("--workspace requires a value")
+			}
+			i++
+			workspace = args[i]
+		case "--language":
+			if i+1 >= len(args) {
+				return ParseResult{}, fmt.Errorf("--language requires a value")
+			}
+			i++
+			language = args[i]
+		case "--connect":
+			if i+1 >= len(args) {
+				return ParseResult{}, fmt.Errorf("--connect requires a value")
+			}
+			i++
+			connect = args[i]
+		case "--ready-timeout":
+			if i+1 >= len(args) {
+				return ParseResult{}, fmt.Errorf("--ready-timeout requires a value")
+			}
+			i++
+			secs, err := strconv.ParseFloat(args[i], 64)
+			if err != nil {
+				return ParseResult{}, fmt.Errorf("--ready-timeout value %q is not a valid number", args[i])
+			}
+			readyTimeoutSeconds = secs
+		case "--scope":
+			if i+1 >= len(args) {
+				return ParseResult{}, fmt.Errorf("--scope requires a value")
+			}
+			i++
+			scope = args[i]
 		case "--port":
 			if i+1 >= len(args) {
 				return ParseResult{}, fmt.Errorf("--port requires a value")
@@ -122,6 +167,21 @@ func ParseArgs(args []string) (ParseResult, error) {
 	}
 	args = remainder
 
+	if workspace == "" {
+		if language != "" {
+			return ParseResult{}, fmt.Errorf("--language requires --workspace")
+		}
+		if connect != "" {
+			return ParseResult{}, fmt.Errorf("--connect requires --workspace")
+		}
+		if readyTimeoutSeconds != 0 {
+			return ParseResult{}, fmt.Errorf("--ready-timeout requires --workspace")
+		}
+		if scope != "" {
+			return ParseResult{}, fmt.Errorf("--scope requires --workspace")
+		}
+	}
+
 	// Prefer AGENT_LSP_TOKEN env var over --token flag. The env var keeps the
 	// credential out of the process list (ps aux, /proc/<pid>/cmdline).
 	if ev := os.Getenv("AGENT_LSP_TOKEN"); ev != "" {
@@ -139,6 +199,11 @@ func ParseArgs(args []string) (ParseResult, error) {
 		r.HTTPListenAddr = httpListenAddr
 		r.HTTPNoAuth = httpNoAuth
 		r.AuditLogPath = auditLogPath
+		r.Workspace = workspace
+		r.Language = language
+		r.Connect = connect
+		r.ReadyTimeoutSeconds = readyTimeoutSeconds
+		r.Scope = scope
 		return r
 	}
 
@@ -181,11 +246,20 @@ func ParseArgs(args []string) (ParseResult, error) {
 	}
 
 	// Mode 2: multi-arg — each arg is "language-id:binary,arg1,arg2..."
+	// A bare arg with no colon (e.g. a trailing "--stdio" typed space-separated
+	// instead of comma-joined) is treated as an extra arg for the previous entry,
+	// so both "python:pyright-langserver,--stdio" and
+	// "python:pyright-langserver --stdio" work.
 	entries := make([]ServerEntry, 0, len(args))
 	for _, arg := range args {
 		colonIdx := strings.Index(arg, ":")
 		if colonIdx < 0 {
-			return ParseResult{}, fmt.Errorf("invalid argument %q: expected format language-id:binary[,args...]", arg)
+			if len(entries) == 0 {
+				return ParseResult{}, fmt.Errorf("invalid argument %q: expected format language-id:binary[,args...]", arg)
+			}
+			last := &entries[len(entries)-1]
+			last.Command = append(last.Command, arg)
+			continue
 		}
 		languageID := arg[:colonIdx]
 		rest := arg[colonIdx+1:]

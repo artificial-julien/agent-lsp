@@ -10,10 +10,6 @@ metadata:
   required-capabilities: referencesProvider renameProvider workspaceSymbolProvider
   tool_permissions:
     phases:
-      prerequisites:
-        description: Initialize LSP if needed
-        allowed: ["mcp__lsp__start_lsp"]
-        forbidden: []
       preview:
         description: "Locate symbol, validate rename, enumerate references, dry-run"
         allowed:
@@ -53,9 +49,9 @@ only after explicit confirmation. Never renames without showing impact.
 
 ## Prerequisites
 
-If LSP is not yet initialized, call `mcp__lsp__start_lsp` with the workspace
-root first. Auto-inference applies when file paths are provided, but an explicit
-start is required when switching workspaces.
+The agent-lsp server must be launched with `--workspace` pointing at the
+project root (locks the workspace for the process lifetime), or have
+auto-initialized from an earlier file-scoped tool call against this workspace.
 
 ---
 

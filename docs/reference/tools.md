@@ -8,7 +8,7 @@ the 0-based values the LSP spec requires.
 
 ## Table of Contents
 
-- [Session tools](#session-tools): `start_lsp`, `restart_lsp_server`, `open_document`, `close_document`, `add_workspace_folder`, `remove_workspace_folder`, `list_workspace_folders`
+- [Session tools](#session-tools): `restart_lsp_server`, `open_document`, `close_document`, `add_workspace_folder`, `remove_workspace_folder`, `list_workspace_folders`
 - [Analysis tools](#analysis-tools): `get_diagnostics`, `inspect_symbol`, `get_completions`, `get_signature_help`, `suggest_fixes`, `list_symbols`, `find_symbol`, `blast_radius`, `get_cross_repo_references`, `detect_changes`
 - [Context tools](#context-tools): `get_editing_context`
 - [Composite exploration tools](#composite-exploration-tools): `explore_symbol`
@@ -32,45 +32,34 @@ the 0-based values the LSP spec requires.
 
 ## Session tools
 
-### `start_lsp`
+### Workspace initialization
 
-Initialize or reinitialize the LSP server with a specific project root. Call
-this before any analysis when switching to a different project than the one the
-server was started with. The server starts automatically on MCP launch with the
-directory configured in `mcp.json`; this tool lets you point it at a different
-workspace root at runtime.
+There is no longer a `start_lsp` tool. The workspace is initialized at process
+startup via CLI flags, and is locked for the lifetime of the process:
 
-**Parameters**
+| Flag | Required | Description |
+|------|----------|-------------|
+| `--workspace` | yes (to enable eager init) | Absolute path to the workspace root (directory containing `package.json`, `go.mod`, `go.work`, etc.) |
+| `--language` | no | In multi-server mode, selects a specific configured server (e.g. `go` targets gopls, `typescript` targets typescript-language-server). Without this, all configured servers are started. Use `get_server_capabilities` to diagnose which server is active. |
+| `--connect` | no | Connect to an already-running language server at this TCP address (e.g. `localhost:9999`) instead of spawning a new process. Reuses the existing server's warm index with zero duplicate memory. Supported by gopls (`gopls -listen=:9999`), clangd, and other servers with TCP listen mode. |
+| `--ready-timeout` | no | If > 0, blocks startup until all `$/progress` workspace-indexing tokens complete or this many seconds elapse. Useful for servers like jdtls that index asynchronously after initialize. |
+| `--scope` | no | Limit indexing to specific subdirectories. Comma-separated paths relative to `--workspace`. |
 
-| Name | Type | Required | Description |
-|------|------|----------|-------------|
-| `root_dir` | string | yes | Absolute path to the workspace root (directory containing `package.json`, `go.mod`, `go.work`, etc.) |
-| `language_id` | string | no | In multi-server mode, selects a specific configured server (e.g. `"go"` targets gopls, `"typescript"` targets typescript-language-server). Without this, all configured servers are started. Use `get_server_capabilities` to diagnose which server is active. |
-| `connect` | string | no | Connect to an already-running language server at this TCP address (e.g. `localhost:9999`) instead of spawning a new process. Reuses the existing server's warm index with zero duplicate memory. Supported by gopls (`gopls -listen=:9999`), clangd, and other servers with TCP listen mode. |
-| `ready_timeout_seconds` | number | no | If > 0, blocks until all `$/progress` workspace-indexing tokens complete or this many seconds elapse. Useful for servers like jdtls that index asynchronously after initialize. Fires as soon as indexing completes (does not always wait the full timeout). |
+**Example**
 
-**Example call**
-
-```json
-{
-  "root_dir": "/home/user/projects/agent-lsp/test/ts-project"
-}
-```
-
-**Actual output**
-
-```
-LSP server initialized with root: /home/user/projects/agent-lsp/test/ts-project
+```bash
+agent-lsp --workspace /home/user/projects/agent-lsp/test/ts-project typescript typescript-language-server --stdio
 ```
 
 **Notes**
 
-- Shuts down the existing LSP process before starting the new one, so there is no resource
-  leak.
-- After `start_lsp` returns, the underlying language server is initialized but
-  may not have finished indexing the workspace. For `find_references` on large
-  projects, the server waits for all `$/progress` end events before returning.
-- Call `open_document` after this before running any per-file analysis.
+- These flags require `--workspace` to be set; passing `--language`, `--connect`,
+  `--ready-timeout`, or `--scope` without `--workspace` is a startup error.
+- If `--workspace` is omitted, the server falls back to lazy auto-init: the
+  workspace root is inferred from the first file-scoped tool call (`open_document`,
+  `get_diagnostics`, etc.) by walking up from the file looking for markers like
+  `go.mod` or `package.json`.
+- Call `open_document` before running any per-file analysis.
 
 ---
 
@@ -100,8 +89,9 @@ LSP server restarted successfully
 
 **Notes**
 
-- Requires the LSP client to already be initialized. Returns an error if
-  `start_lsp` has never been called.
+- Requires the LSP client to already be initialized (via `--workspace` at
+  startup, or a prior auto-init). Returns an error if the workspace was never
+  initialized.
 - All open documents are lost after restart; call `open_document` again for
   any files you need.
 
@@ -187,9 +177,9 @@ Add a directory to the LSP workspace, enabling cross-repo references, definition
 and diagnostics. After adding a folder the language server re-indexes it, so call
 sites and symbol definitions in both repos become visible to each other.
 
-Useful pattern: `start_lsp` on a library repo, then `add_workspace_folder` for a
-consumer repo. `find_references` on a library function then returns call sites in
-both projects.
+Useful pattern: launch with `--workspace` pointing at a library repo, then call
+`add_workspace_folder` for a consumer repo. `find_references` on a library
+function then returns call sites in both projects.
 
 **Parameters**
 
@@ -217,7 +207,7 @@ both projects.
 
 **Notes**
 
-- Requires `start_lsp` to have been called first.
+- Requires the workspace to have been initialized (via `--workspace` at startup, or a prior auto-init).
 - Supported by gopls, rust-analyzer, typescript-language-server. Servers that do not support multi-root workspaces silently ignore the notification.
 - Idempotent: adding a folder that is already present is a no-op.
 
@@ -831,7 +821,7 @@ Use before changing a shared library API to find all downstream callers.
 - `library_references` covers references within the primary (library) workspace.
 - `consumer_references` maps each consumer root to its reference list.
 - `warnings` lists roots that could not be indexed; re-add manually if non-empty.
-- Requires `start_lsp` on the library root first.
+- Requires the server to have been launched with `--workspace` on the library root.
 
 ---
 
@@ -2290,7 +2280,6 @@ None. The tool takes no arguments.
     "go_to_type_definition",
     "rename_symbol",
     "prepare_rename",
-    "start_lsp",
     "..."
   ],
   "unsupported_tools": [
@@ -2307,8 +2296,8 @@ None. The tool takes no arguments.
 
 **Notes**
 
-- Requires `start_lsp` to have been called first.
-- Always-available tools (e.g., `start_lsp`, `open_document`, `set_log_level`,
+- Requires the workspace to have been initialized (via `--workspace` at startup, or a prior auto-init).
+- Always-available tools (e.g., `open_document`, `set_log_level`,
   `detect_lsp_servers`) appear in `supported_tools` regardless of server
   capabilities.
 - `server_name` and `server_version` are omitted if the server did not provide
@@ -2323,7 +2312,7 @@ corresponding LSP server binaries. Returns the detected languages, installed
 servers with their executable paths, and a `suggested_config` array ready to
 paste into the agent-lsp MCP server args.
 
-Does not require `start_lsp` to have been called; it works standalone.
+Does not require the workspace to have been initialized; it works standalone.
 
 **Parameters**
 
@@ -2390,7 +2379,7 @@ Compile the project using the detected workspace language. Language-specific
 dispatch: `go build ./...` (Go), `cargo build` (Rust), `tsc --noEmit`
 (TypeScript), `mypy .` (Python typecheck proxy), `npm run build` (JavaScript),
 `dotnet build` (C#), `swift build` (Swift), `zig build` (Zig),
-`gradle build --quiet` (Kotlin). Does not require `start_lsp`.
+`gradle build --quiet` (Kotlin). Does not require the workspace to have been initialized.
 
 **Parameters**
 
@@ -2429,7 +2418,7 @@ dispatch: `go test -json ./...` (Go), `cargo test --message-format=json`
 `dotnet test` (C#), `swift test` (Swift), `zig build test` (Zig),
 `gradle test --quiet` (Kotlin). Test failure `location` fields are
 LSP-normalized (file URI + zero-based range). Paste directly into
-`go_to_definition`. Does not require `start_lsp`.
+`go_to_definition`. Does not require the workspace to have been initialized.
 
 **Parameters**
 
@@ -2479,7 +2468,7 @@ source file itself (tests are inline). Swift: returns the source file itself
 (tests are inline via XCTest). Zig: returns the source file itself (inline
 `test` blocks). C#: globs `*Test*.cs` / `*Tests.cs` in the project tree.
 Kotlin: globs `*Test.kt` / `*Tests.kt` in the project tree.
-Does not require `start_lsp`.
+Does not require the workspace to have been initialized.
 
 **Parameters**
 
@@ -2514,7 +2503,7 @@ Does not require `start_lsp`.
 
 Speculative code sessions let you apply hypothetical edits, evaluate their diagnostic impact, then commit or discard, all without touching files on disk. See `docs/speculative-execution.md` for the full design.
 
-**Call `start_lsp` before using any simulation tool.** All simulation tools operate against the currently-running language server.
+**The workspace must already be initialized before using any simulation tool** (via `--workspace` at startup, or a prior auto-init). All simulation tools operate against the currently-running language server.
 
 **Position convention:** all `start_line`, `start_column`, `end_line`, `end_column` parameters are **1-indexed** (same as editor line numbers). The server converts to 0-indexed internally.
 
@@ -2551,7 +2540,7 @@ Create an isolated speculative session rooted at the current workspace state. Th
 
 **Notes**
 
-- Call `start_lsp` first; the session is attached to the running language server.
+- Requires the workspace to already be initialized; the session is attached to the running language server.
 - The session must be destroyed when done. Call `destroy_session` to release resources.
 - Multiple sessions may exist simultaneously with independent state.
 
@@ -2873,7 +2862,7 @@ Two modes:
 **Notes**
 
 - Easiest way to test a single edit. No session lifecycle management required.
-- Call `start_lsp` first.
+- Requires the workspace to already be initialized.
 - `net_delta: 0` means the edit is safe to apply (no new errors introduced).
 - Automatically discards and destroys the session; the file on disk is never modified.
 - Backed by the same session infrastructure as the full lifecycle tools, not a separate code path.
@@ -3221,7 +3210,7 @@ allowed and forbidden tools, and the full tool call history since activation.
   "mode": "warn",
   "allowed_tools": ["go_to_symbol", "prepare_rename", "find_references", "rename_symbol"],
   "forbidden_tools": ["apply_edit", "Edit", "Write", "format_document", "run_tests"],
-  "tool_history": ["start_lsp", "go_to_symbol", "prepare_rename"]
+  "tool_history": ["go_to_symbol", "prepare_rename"]
 }
 ```
 

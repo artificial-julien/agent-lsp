@@ -382,13 +382,13 @@ Skills are multi-tool workflows that encode reliable procedures: blast-radius ch
 
 ### Step 7: Start working
 
-Your AI agent calls tools automatically. The first call initializes the workspace:
+Initialize the workspace at launch with `--workspace`:
 
 ```
-start_lsp(root_dir="/your/project")
+agent-lsp --workspace /your/project go gopls
 ```
 
-This is what the agent does, not something you type. Then use any of the 65 tools. The session stays warm; no restart needed when switching files.
+The workspace is locked for the life of the process. Then use any of the 65 tools. The session stays warm; no restart needed when switching files.
 
 ## What's unique about agent-lsp
 

@@ -3,7 +3,7 @@ name: lsp-cross-repo
 description: Cross-repository analysis — find all callers of a library symbol in one or more consumer repos. Use when refactoring a shared library and need to understand how consumers use it.
 argument-hint: "[symbol-name] in [library-file:line:col] used by [consumer-root ...]"
 user-invocable: true
-allowed-tools: mcp__lsp__start_lsp mcp__lsp__find_symbol mcp__lsp__get_cross_repo_references mcp__lsp__add_workspace_folder mcp__lsp__list_workspace_folders mcp__lsp__go_to_implementation mcp__lsp__find_callers mcp__lsp__inspect_symbol
+allowed-tools: mcp__lsp__find_symbol mcp__lsp__get_cross_repo_references mcp__lsp__add_workspace_folder mcp__lsp__list_workspace_folders mcp__lsp__go_to_implementation mcp__lsp__find_callers mcp__lsp__inspect_symbol
 license: MIT
 compatibility: Requires the agent-lsp MCP server (github.com/blackwell-systems/agent-lsp)
 metadata:
@@ -31,13 +31,11 @@ Use `/lsp-impact` instead for single-repo blast-radius analysis.
 
 ## Workflow
 
-### Step 1 — Initialize the primary workspace
+### Step 1 — Confirm the primary workspace is initialized
 
-Start the language server on the library root if not already running:
-
-```
-mcp__lsp__start_lsp({ "root_dir": "/path/to/library" })
-```
+The agent-lsp server must already be running for the library root — launched
+with `--workspace /path/to/library`, or auto-initialized from an earlier
+file-scoped tool call.
 
 ### Step 2 — Locate the library symbol
 
@@ -132,7 +130,7 @@ mcp__lsp__go_to_implementation({
 ```
 # Refactoring ParseConfig in a shared config library used by 3 services
 
-start_lsp(root_dir="/repos/config-lib")
+(server launched with --workspace /repos/config-lib)
 find_symbol(query="ParseConfig")        # find definition → file:42:6
 get_cross_repo_references(
   symbol_file="/repos/config-lib/pkg/config/parser.go",

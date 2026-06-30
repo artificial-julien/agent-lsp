@@ -2,7 +2,7 @@
 
 **Status:** Shipped. 3 tools, 4 skills with phase configs, 17 unit tests.
 **Tools:** `activate_skill`, `deactivate_skill`, `get_skill_phase`
-**Skills with enforcement:** `lsp-rename` (3 phases), `lsp-refactor` (5 phases), `lsp-safe-edit` (4 phases), `lsp-verify` (5 phases)
+**Skills with enforcement:** `lsp-rename` (2 phases), `lsp-refactor` (5 phases), `lsp-safe-edit` (4 phases), `lsp-verify` (5 phases)
 
 ---
 
@@ -20,13 +20,10 @@ Phase enforcement is a runtime state machine that sits in front of every tool ha
 
 ```
 Agent calls activate_skill("lsp-rename", "block")
-    -> tracker enters phase 1: "prerequisites"
-
-Agent calls start_lsp(...)
-    -> allowed (in phase 1 allowed list)
+    -> tracker enters phase 1: "preview"
 
 Agent calls go_to_symbol(...)
-    -> auto-advance to phase 2: "preview" (go_to_symbol is in phase 2's allowed list)
+    -> allowed (in phase 1's allowed list)
 
 Agent calls prepare_rename(...)
     -> allowed (in current phase)
@@ -36,7 +33,7 @@ Agent calls apply_edit(...)
     -> recovery: "Complete the preview phase first. Allowed tools: [go_to_symbol, prepare_rename, find_references, rename_symbol]"
 
 Agent calls get_diagnostics(...)
-    -> auto-advance to phase 3: "execute" (get_diagnostics is in phase 3's allowed list)
+    -> auto-advance to phase 2: "execute" (get_diagnostics is in phase 2's allowed list)
 
 Agent calls apply_edit(...)
     -> now allowed
@@ -62,11 +59,11 @@ get_skill_phase()
      "skill_name": "lsp-rename",
      "current_phase": "preview",
      "phase_index": 1,
-     "total_phases": 3,
+     "total_phases": 2,
      "mode": "warn",
      "allowed_tools": ["go_to_symbol", "prepare_rename", "find_references", "rename_symbol"],
      "forbidden_tools": ["apply_edit", "Edit", "Write", "format_document", "run_tests"],
-     "tool_history": ["start_lsp", "go_to_symbol"]
+     "tool_history": ["go_to_symbol"]
    }
 ```
 
@@ -114,21 +111,20 @@ Phases advance automatically. There are no explicit "next phase" calls.
 4. A tool matching a later phase's **allowed** list: allowed, phase advances to that phase.
 5. A tool not in any phase's allowed or forbidden list: allowed (pass-through for tools outside the skill's scope).
 
-**Phase skipping:** If an agent calls a tool from phase 3 while in phase 1, the tracker skips phase 2 and advances directly to phase 3. This handles cases where some phases are optional (e.g., skipping `start_lsp` when the server is already running).
+**Phase skipping:** If an agent calls a tool from phase 3 while in phase 1, the tracker skips phase 2 and advances directly to phase 3. This handles cases where some phases are optional.
 
 ---
 
 ## Supported Skills
 
-### lsp-rename (3 phases)
+### lsp-rename (2 phases)
 
 ```
-prerequisites -> preview -> execute
+preview -> execute
 ```
 
 | Phase | Allowed | Forbidden | Purpose |
 |-------|---------|-----------|---------|
-| prerequisites | start_lsp | (none) | Initialize LSP if needed |
 | preview | go_to_symbol, prepare_rename, find_references, rename_symbol | apply_edit, Edit, Write | Locate symbol, validate, enumerate references |
 | execute | get_diagnostics, rename_symbol, apply_edit | simulate_*, run_build | Apply the rename and verify |
 
@@ -164,7 +160,7 @@ setup -> speculative_preview -> apply -> verify_and_fix
 
 | Phase | Allowed | Forbidden | Purpose |
 |-------|---------|-----------|---------|
-| setup | start_lsp, open_document, get_diagnostics | apply_edit, Edit, Write | Capture baseline diagnostics |
+| setup | open_document, get_diagnostics | apply_edit, Edit, Write | Capture baseline diagnostics |
 | speculative_preview | preview_edit, simulate_chain | apply_edit, Edit, Write | Simulate before touching disk |
 | apply | apply_edit, Edit, Write | simulate_* | Write the change |
 | verify_and_fix | get_diagnostics, suggest_fixes, apply_edit, format_document | simulate_*, run_build, run_tests | Post-edit verification and fixes |
@@ -182,7 +178,7 @@ test_correlation -> diagnostics -> build -> tests -> fix_and_format
 | Phase | Allowed | Forbidden | Purpose |
 |-------|---------|-----------|---------|
 | test_correlation | get_tests_for_file | apply_edit, Edit, Write | Map source to test files |
-| diagnostics | start_lsp, get_diagnostics | apply_edit, Edit, Write | Layer 1: LSP diagnostics |
+| diagnostics | get_diagnostics | apply_edit, Edit, Write | Layer 1: LSP diagnostics |
 | build | run_build | apply_edit, Edit, Write | Layer 2: compiler build |
 | tests | run_tests, Bash | apply_edit, Edit, Write | Layer 3: test suite |
 | fix_and_format | suggest_fixes, apply_edit, format_document, get_diagnostics | simulate_*, run_build, run_tests | Apply fixes and format |

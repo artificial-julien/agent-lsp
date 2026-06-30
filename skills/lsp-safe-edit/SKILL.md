@@ -2,7 +2,7 @@
 name: lsp-safe-edit
 description: Wrap any code edit with before/after diagnostic comparison. Speculatively previews the change first (preview_edit), then applies to disk only if the error delta is acceptable. If post-edit errors appear, surfaces code actions for quick fixes. Handles single and multi-file edits.
 user-invocable: true
-allowed-tools: mcp__lsp__start_lsp mcp__lsp__open_document mcp__lsp__get_diagnostics mcp__lsp__preview_edit mcp__lsp__simulate_chain mcp__lsp__suggest_fixes mcp__lsp__format_document mcp__lsp__apply_edit Edit Write Bash
+allowed-tools: mcp__lsp__open_document mcp__lsp__get_diagnostics mcp__lsp__preview_edit mcp__lsp__simulate_chain mcp__lsp__suggest_fixes mcp__lsp__format_document mcp__lsp__apply_edit Edit Write Bash
 license: MIT
 compatibility: Requires the agent-lsp MCP server (github.com/blackwell-systems/agent-lsp)
 metadata:
@@ -12,7 +12,6 @@ metadata:
       setup:
         description: "Open files and capture baseline diagnostics"
         allowed:
-          - "mcp__lsp__start_lsp"
           - "mcp__lsp__open_document"
           - "mcp__lsp__get_diagnostics"
         forbidden:
@@ -62,11 +61,9 @@ vs. resolved after applying. If errors appear, surfaces code actions to fix them
 
 ## Prerequisites
 
-LSP must be running for the target workspace. If not yet initialized, call
-`mcp__lsp__start_lsp` with the workspace root before proceeding.
-
-Auto-init note: agent-lsp supports workspace auto-inference from file paths.
-Explicit `start_lsp` is only needed when switching workspace roots.
+LSP must be running for the target workspace. The agent-lsp server must be
+launched with `--workspace` pointing at the project root, or have
+auto-initialized from an earlier file-scoped tool call against this workspace.
 
 ## Input
 

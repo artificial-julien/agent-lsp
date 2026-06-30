@@ -42,9 +42,9 @@ The confirmation gate in step 3 exists precisely for that case.
 
 ## Workflow
 
-**If LSP is not yet initialized**, call `mcp__lsp__start_lsp` with the
-workspace root first. (agent-lsp supports auto-inference from file paths, so
-explicit start is only required when switching workspaces or on a cold session.)
+**The agent-lsp server must already be initialized** — launched with
+`--workspace` pointing at the project root, or auto-initialized from an
+earlier file-scoped tool call.
 
 ### Step 1 — Locate the symbol
 

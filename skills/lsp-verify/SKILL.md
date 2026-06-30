@@ -20,7 +20,6 @@ metadata:
       diagnostics:
         description: "Layer 1: collect LSP diagnostics for changed files"
         allowed:
-          - "mcp__lsp__start_lsp"
           - "mcp__lsp__get_diagnostics"
         forbidden:
           - "mcp__lsp__apply_edit"
@@ -100,8 +99,9 @@ be sequenced. Issue all three calls in the same message to minimize wall time.
 Call `mcp__lsp__get_diagnostics` with `file_path` set to each changed file.
 `get_diagnostics` takes a file path, not a workspace directory.
 
-Note: requires LSP to be initialized. If not yet running, call `start_lsp`
-with the workspace root first.
+Note: requires LSP to be initialized — the server must be launched with
+`--workspace` pointing at the project root, or have auto-initialized from an
+earlier file-scoped tool call.
 
 ```
 mcp__lsp__get_diagnostics({ "file_path": "<path/to/changed/file>" })
@@ -126,7 +126,7 @@ does not compile. Build errors are blocking — must be resolved before shipping
 mcp__lsp__run_tests({ "workspace_dir": "<workspace_dir>" })
 ```
 
-Does NOT require `start_lsp`. Returns `{ "passed": bool, "failures": [...] }`.
+Does NOT require the workspace to have been initialized. Returns `{ "passed": bool, "failures": [...] }`.
 
 **Large output warning:** `run_tests` on large repos can return hundreds of
 thousands of characters and exceed the context window. If the result is saved

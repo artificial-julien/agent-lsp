@@ -53,7 +53,7 @@ daemon-broker (persistent, one per root+language)
 pyright-langserver (persistent, fully indexed)
 ```
 
-The daemon auto-spawns on first `start_lsp` for Python/TypeScript, indexes the workspace in the background, and serves queries to all subsequent sessions instantly. Auto-exits after 30 minutes of inactivity.
+The daemon auto-spawns on first workspace initialization for Python/TypeScript (via `--workspace`/`--language` at startup, or auto-init), indexes the workspace in the background, and serves queries to all subsequent sessions instantly. Auto-exits after 30 minutes of inactivity.
 
 **For language servers already running externally (any server with TCP listen mode),** passive mode connects over TCP without spawning or managing a subprocess:
 
@@ -69,7 +69,7 @@ agent-lsp (ephemeral)
 gopls -listen=:9999  (externally managed, already running)
 ```
 
-Passive mode is activated by passing `connect: "localhost:9999"` to `start_lsp`. agent-lsp dials the TCP address, performs a full LSP Initialize handshake, and uses the same readLoop, writeRaw, and tool handlers as subprocess and daemon clients. On Shutdown, the TCP connection is closed without killing the server process (since agent-lsp did not spawn it). Supported by gopls (`gopls -listen=:9999`), clangd (`clangd --port=9999`), and other servers with TCP listen mode.
+Passive mode is activated by passing `--connect localhost:9999` at startup. agent-lsp dials the TCP address, performs a full LSP Initialize handshake, and uses the same readLoop, writeRaw, and tool handlers as subprocess and daemon clients. On Shutdown, the TCP connection is closed without killing the server process (since agent-lsp did not spawn it). Supported by gopls (`gopls -listen=:9999`), clangd (`clangd --port=9999`), and other servers with TCP listen mode.
 
 **What agent-lsp does:**
 
@@ -128,7 +128,7 @@ cmd/agent-lsp/
   tools_context.go      ← 1 composite context tool: get_editing_context
                            (file symbols + callers + callees + imports in one call;
                            supports if_none_match ETag and token savings metadata)
-  tools_workspace.go    ← 21 workspace/lifecycle tools: start_lsp, restart_lsp_server,
+  tools_workspace.go    ← workspace/lifecycle tools: restart_lsp_server,
                            add_workspace_folder, remove_workspace_folder, list_workspace_folders,
                            open_document, close_document, get_diagnostics, get_server_capabilities,
                            detect_lsp_servers, run_build, run_tests, get_tests_for_file,
@@ -236,7 +236,7 @@ internal/tools/
   cache_artifact.go ← export_cache and import_cache tool handlers (delegate to SymbolRefCache.ExportArtifact/ImportArtifact)
   workspace.go     ← workspace folder management (add/remove/list)
   workspace_folders.go ← add_workspace_folder, remove_workspace_folder, list_workspace_folders
-  session.go       ← start_lsp, open_document, close_document, restart_lsp_server
+  session.go       ← open_document, close_document, restart_lsp_server
   utilities.go     ← apply_edit, execute_command, did_change_watched_files, set_log_level,
                      format_document, format_range, rename_symbol, prepare_rename
   fuzzy.go         ← fuzzy matching utilities for workspace symbol lookup
@@ -400,7 +400,7 @@ The daemon broker solves this by decoupling the language server's lifetime from 
 5. **Tracks readiness.** Once the language server finishes indexing, the broker writes `"ready": true` to `daemon.json`. Agent-lsp clients check this flag before issuing reference queries.
 6. **Manages its own lifetime.** When the last socket client disconnects, the broker starts a 30-minute inactivity timer. If no new client connects, the broker sends `shutdown` + `exit` to the language server, removes its socket and state files, and exits. If a new client connects, the timer resets.
 
-The broker process is detached from the agent-lsp process (`Setsid: true` on the subprocess). When the MCP session ends and agent-lsp exits, the broker and its language server keep running. The next `start_lsp` call finds the existing broker via `FindRunningDaemon` (checks PID liveness + socket reachability), connects to the socket, and gets an already-indexed language server instantly.
+The broker process is detached from the agent-lsp process (`Setsid: true` on the subprocess). When the MCP session ends and agent-lsp exits, the broker and its language server keep running. The next workspace initialization (startup bootstrap or auto-init) finds the existing broker via `FindRunningDaemon` (checks PID liveness + socket reachability), connects to the socket, and gets an already-indexed language server instantly.
 
 - One broker per (rootDir, languageID) pair. The directory hash ensures different workspaces get different daemons.
 - State files live at `~/.cache/agent-lsp/daemons/<hash>/`: `daemon.json` (metadata), `daemon.sock` (Unix socket), `daemon.pid` (process ID).
@@ -408,7 +408,7 @@ The broker process is detached from the agent-lsp process (`Setsid: true` on the
 
 **Passive mode (externally-managed servers):**
 
-When `start_lsp` receives a `connect` parameter (e.g. `connect: "localhost:9999"`), agent-lsp enters passive mode. Instead of spawning a subprocess or connecting to a daemon broker, it dials the specified TCP address directly using `NewPassiveClient(addr)`. The client:
+When the workspace bootstrap receives a `--connect` flag (e.g. `--connect localhost:9999`), agent-lsp enters passive mode. Instead of spawning a subprocess or connecting to a daemon broker, it dials the specified TCP address directly using `NewPassiveClient(addr)`. The client:
 
 1. **Dials TCP** to the provided address (e.g. `localhost:9999`).
 2. **Performs a real Initialize handshake** with the remote server (unlike daemon mode, which skips initialization because the broker already did it).
@@ -683,7 +683,7 @@ func (c *LSPClient) waitForWorkspaceReady(ctx context.Context) {
 }
 ```
 
-When `readLoop` dispatches a `$/progress end` notification, it removes the token and calls `progressCond.Broadcast()`. All waiters (potentially multiple concurrent `start_lsp` or `find_references` calls) wake up and re-check.
+When `readLoop` dispatches a `$/progress end` notification, it removes the token and calls `progressCond.Broadcast()`. All waiters (potentially multiple concurrent workspace bootstrap or `find_references` calls) wake up and re-check.
 
 ### Concurrency Safety Summary
 
@@ -778,7 +778,7 @@ server.go: mcp.Server dispatches to the registered tool handler
     ↓
 clientForFileWithAutoInit(filePath)
     ↓  resolves the correct *LSPClient for this file (single or multi-server)
-    ↓  auto-inits the workspace if no start_lsp has been called yet
+    ↓  auto-inits the workspace if --workspace was not set at startup
     ↓
 tools.HandleXxx(ctx, client, args)
     ↓
@@ -869,11 +869,11 @@ type ClientResolver interface {
 
 ### csResolver wrapper
 
-`server.go` wraps the real resolver in a `csResolver` that layers `clientState` (a mutex-guarded `*LSPClient`) on top. `start_lsp` writes the freshly initialized client into `clientState` so tools that call `DefaultClient()` immediately after `start_lsp` see the correct instance.
+`server.go` wraps the real resolver in a `csResolver` that layers `clientState` (a mutex-guarded `*LSPClient`) on top. The workspace bootstrap (eager init from `--workspace`, or lazy auto-init) writes the freshly initialized client into `clientState` so tools that call `DefaultClient()` immediately after see the correct instance.
 
 ### Auto-init
 
-If a tool handler receives a `file_path` argument and no client has been initialized yet, `autoInitClient` calls `config.InferWorkspaceRoot(filePath)` (walks up looking for `go.mod`, `package.json`, `Cargo.toml`, etc.) and invokes `sm.StartAll(ctx, root)` automatically. This allows tools to work without an explicit `start_lsp` call when the workspace root is unambiguous.
+If a tool handler receives a `file_path` argument and no client has been initialized yet, `autoInitClient` calls `config.InferWorkspaceRoot(filePath)` (walks up looking for `go.mod`, `package.json`, `Cargo.toml`, etc.) and invokes `sm.StartAll(ctx, root)` automatically. This allows tools to work without `--workspace` being passed at startup when the workspace root is unambiguous.
 
 ---
 
@@ -1071,7 +1071,7 @@ The language server may return JSON-RPC error responses (e.g., method not found,
 | Scenario | Behavior |
 |---|---|
 | JSON-RPC error `-32601` (MethodNotFound) | Warning logged; tool returns `IsError: true` with the error message |
-| JSON-RPC error `-32002` (ServerNotInitialized) | Warning logged; usually means `start_lsp` was not called |
+| JSON-RPC error `-32002` (ServerNotInitialized) | Warning logged; usually means the workspace was never initialized (no `--workspace` and no auto-init trigger) |
 | Subprocess crash | Exit-monitor goroutine calls `rejectPending`; all pending tool calls receive the exit error; `initialized` set to false |
 | Request timeout | Context deadline exceeded; tool returns `IsError: true` |
 
@@ -1084,14 +1084,14 @@ Each tool handler in `internal/tools/` returns a `types.ToolResult`. Two constru
 types.TextResult(`{"references": [...]}`)
 
 // Error: agent receives IsError=true with the message
-types.ErrorResult("LSP client not initialized; call start_lsp first")
+types.ErrorResult("LSP client not initialized; relaunch with --workspace")
 ```
 
 Common error patterns in tool handlers:
 
 | Check | When | Error message |
 |---|---|---|
-| `CheckInitialized(client)` | Every tool that needs an LSP session | "LSP client not initialized; call start_lsp first" |
+| `CheckInitialized(client)` | Every tool that needs an LSP session | "LSP client not initialized; relaunch with --workspace" |
 | `ValidateFilePath(path, rootDir)` | Any tool with a `file_path` param | "path traversal not allowed" or "file not found" |
 | Line/column validation | Navigation and analysis tools | "line must be >= 1" / "column must be >= 1" |
 | Capability check | Before calling unsupported LSP methods | "server does not support [method]" |
@@ -1102,12 +1102,12 @@ Common error patterns in tool handlers:
 
 ```json
 {
-  "content": [{ "type": "text", "text": "LSP client not initialized; call start_lsp first" }],
+  "content": [{ "type": "text", "text": "LSP client not initialized; relaunch with --workspace" }],
   "isError": true
 }
 ```
 
-When `IsError` is `true`, well-behaved agents treat this as a recoverable error and adjust (e.g., calling `start_lsp` first). When `IsError` is `false`, the `content` text is the tool's JSON response payload.
+When `IsError` is `true`, well-behaved agents treat this as a recoverable error and adjust (e.g., reporting that the server needs `--workspace`). When `IsError` is `false`, the `content` text is the tool's JSON response payload.
 
 If the Go handler itself returns a non-nil `error` (third return value from the handler closure), the MCP framework converts it to an internal error response before it reaches the agent. This path is reserved for unexpected panics or serialization failures, not normal tool errors.
 
@@ -1115,7 +1115,7 @@ If the Go handler itself returns a non-nil `error` (third return value from the 
 
 ## File Watcher
 
-When `start_lsp` initializes the LSP client, `startWatcher(rootDir)` is called automatically. A goroutine watches the workspace root recursively using [fsnotify](https://github.com/fsnotify/fsnotify) (a cross-platform Go file-system notification library), which uses the platform-native mechanism (`inotify` on Linux, `kqueue` on BSD/macOS, `FSEvents` on macOS for Go 1.23+). File system events are:
+When the workspace bootstrap initializes the LSP client, `startWatcher(rootDir)` is called automatically. A goroutine watches the workspace root recursively using [fsnotify](https://github.com/fsnotify/fsnotify) (a cross-platform Go file-system notification library), which uses the platform-native mechanism (`inotify` on Linux, `kqueue` on BSD/macOS, `FSEvents` on macOS for Go 1.23+). File system events are:
 
 1. Deduplicated per path into a `map[string]fsnotify.Op` (pending set)
 2. Flushed as a single `workspace/didChangeWatchedFiles` notification after a **150ms debounce** (`time.AfterFunc`)
@@ -1129,7 +1129,7 @@ When `start_lsp` initializes the LSP client, `startWatcher(rootDir)` is called a
 
 All directories whose names start with `.` (except `.` itself) are also skipped. Dynamically-created subdirectories are added to the watcher on the `Create` event.
 
-`stopWatcher()` closes the stop channel, triggering a final flush of any pending events before the goroutine exits. It is called during `Shutdown` and at the beginning of each `startWatcher` call to replace a stale watcher on `start_lsp` reinit.
+`stopWatcher()` closes the stop channel, triggering a final flush of any pending events before the goroutine exits. It is called during `Shutdown` and at the beginning of each `startWatcher` call to replace a stale watcher on reinit.
 
 The auto-watcher means the `did_change_watched_files` tool is not required for normal editing workflows.
 
@@ -1282,7 +1282,7 @@ CREATE TABLE symbol_refs (
 
 ### Lifecycle
 
-1. **Creation:** `NewSymbolRefCache(workspaceRoot)` is called during `start_lsp`. Returns nil if the database cannot be opened (no-op fallback).
+1. **Creation:** `NewSymbolRefCache(workspaceRoot)` is called during workspace bootstrap. Returns nil if the database cannot be opened (no-op fallback).
 2. **Population:** `Put(filePath, symbolName, symbolLine, locations)` stores results after each `find_references` query via `blast_radius`.
 3. **Lookup:** `Get(filePath, symbolName, symbolLine)` returns cached locations if the file content hash matches. Returns nil on miss or stale entry.
 4. **Invalidation:** `InvalidateFile(filePath)` evicts all entries for a file. Called by the file watcher when a source file changes on disk.
@@ -1401,7 +1401,7 @@ Two subscription scopes exist:
 ## LSP Client Lifecycle
 
 ```
-start_lsp (tool call)
+workspace bootstrap (--workspace at startup, or auto-init)
     ↓
 sm.StartAll(ctx, rootDir) or sm.StartForLanguage(ctx, rootDir, languageID)
     ↓
@@ -1428,10 +1428,10 @@ tool calls now available
 
 ### Passive mode lifecycle
 
-When `start_lsp` receives a `connect` parameter, the lifecycle differs:
+When the workspace bootstrap receives a `--connect` flag, the lifecycle differs:
 
 ```
-start_lsp (tool call with connect: "localhost:9999")
+workspace bootstrap (--workspace --connect localhost:9999)
     ↓
 NewPassiveClient("localhost:9999")
     ↓
@@ -1620,7 +1620,7 @@ Three methods on `LSPClient` support the notification subscribers:
 
 ### Wiring
 
-The Hub is connected to the MCP server in `cmd/agent-lsp/notifications.go`. `hub.SetSender` is called once the MCP session initializes, and `hub.Close` is called on shutdown. All four notification channels are wired automatically on `start_lsp`.
+The Hub is connected to the MCP server in `cmd/agent-lsp/notifications.go`. `hub.SetSender` is called once the MCP session initializes, and `hub.Close` is called on shutdown. All four notification channels are wired automatically once the workspace is initialized (via `--workspace` at startup or auto-init).
 
 ---
 

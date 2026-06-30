@@ -62,8 +62,8 @@ Skip Steps 1–5 if the file-level summary is sufficient.
 
 ## Prerequisites (for symbol-level Steps 1–5)
 
-If LSP is not yet initialized, call `mcp__lsp__start_lsp` with the workspace
-root first.
+The agent-lsp server must be launched with `--workspace` pointing at the
+project root, or have auto-initialized from an earlier file-scoped tool call.
 
 Check what the server supports before proceeding — `find_callers` and
 `type_hierarchy` are optional LSP features not implemented by all servers:

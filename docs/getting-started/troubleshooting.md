@@ -2,7 +2,7 @@
 
 ## Language server won't start
 
-**Symptom:** `start_lsp` returns an error or times out.
+**Symptom:** the server exits at startup with a workspace bootstrap error, or hangs.
 
 **Check 1: Is the language server installed?**
 
@@ -59,28 +59,28 @@ If the issue persists, check the spawn logs and ensure the broker timeout is suf
 
 **Cause:** The language server hasn't finished indexing.
 
-**Fix:** Use `start_lsp` with `ready_timeout_seconds`:
+**Fix:** Pass `--ready-timeout` at startup:
 
-```json
-{"tool": "start_lsp", "args": {"root_dir": "/path/to/project", "ready_timeout_seconds": 30}}
+```bash
+agent-lsp --workspace /path/to/project --ready-timeout 30 go gopls
 ```
 
-This blocks until the language server reports its workspace index is complete. Servers like jdtls (Java) can take 30-60 seconds to import Gradle/Maven projects.
+This blocks startup until the language server reports its workspace index is complete. Servers like jdtls (Java) can take 30-60 seconds to import Gradle/Maven projects.
 
 ## "No client for file" errors
 
 **Cause:** agent-lsp doesn't know which language server handles the file.
 
-**Fix:** Call `start_lsp` with the project root before querying files:
+**Fix:** Launch with `--workspace` pointing at the project root:
 
-```json
-{"tool": "start_lsp", "args": {"root_dir": "/path/to/project"}}
+```bash
+agent-lsp --workspace /path/to/project go gopls
 ```
 
-agent-lsp auto-detects the language from file extensions. If auto-detection fails, specify `language_id` explicitly:
+agent-lsp auto-detects the language from file extensions. If auto-detection fails, specify `--language` explicitly:
 
-```json
-{"tool": "start_lsp", "args": {"root_dir": "/path/to/project", "language_id": "go"}}
+```bash
+agent-lsp --workspace /path/to/project --language go go gopls
 ```
 
 ## Daemon mode issues

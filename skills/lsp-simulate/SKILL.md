@@ -2,7 +2,7 @@
 name: lsp-simulate
 description: Speculative code editing session — simulate changes in memory before touching disk. Use when planning edits that might break things, exploring refactors across multiple files, or verifying an edit is safe before applying.
 user-invocable: true
-allowed-tools: mcp__lsp__start_lsp mcp__lsp__create_simulation_session mcp__lsp__simulate_edit mcp__lsp__simulate_chain mcp__lsp__evaluate_session mcp__lsp__commit_session mcp__lsp__discard_session mcp__lsp__destroy_session mcp__lsp__preview_edit
+allowed-tools: mcp__lsp__create_simulation_session mcp__lsp__simulate_edit mcp__lsp__simulate_chain mcp__lsp__evaluate_session mcp__lsp__commit_session mcp__lsp__discard_session mcp__lsp__destroy_session mcp__lsp__preview_edit
 license: MIT
 compatibility: Requires the agent-lsp MCP server (github.com/blackwell-systems/agent-lsp)
 metadata: {}
@@ -18,15 +18,10 @@ the edit is safe — without touching any files.
 
 ## Prerequisites
 
-LSP must be running for the target workspace. If not yet initialized, call
-`start_lsp` before any simulation tool.
-
-```
-mcp__lsp__start_lsp(root_dir: "/your/workspace")
-```
-
-Auto-init note: agent-lsp supports workspace auto-inference from file paths.
-Explicit `start_lsp` is only needed when switching workspace roots.
+LSP must be running for the target workspace before any simulation tool is
+called. The agent-lsp server must be launched with `--workspace` pointing at
+the project root, or have auto-initialized from an earlier file-scoped tool
+call.
 
 ## Quick Start (single edit)
 

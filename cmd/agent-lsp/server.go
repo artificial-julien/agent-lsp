@@ -303,7 +303,7 @@ func getOutputFormat() string {
 }
 
 // Run creates and starts the MCP server.
-func Run(ctx context.Context, resolver lsp.ClientResolver, registry *extensions.ExtensionRegistry, serverPath string, serverArgs []string, httpMode bool, httpPort int, httpToken string, httpListenAddr string, httpNoAuth bool, auditLogPath string) error {
+func Run(ctx context.Context, resolver lsp.ClientResolver, registry *extensions.ExtensionRegistry, serverPath string, serverArgs []string, httpMode bool, httpPort int, httpToken string, httpListenAddr string, httpNoAuth bool, auditLogPath string, bootstrap *workspaceBootstrap) error {
 	cs := &clientState{client: resolver.DefaultClient()}
 	var initMu sync.Mutex
 	// clientForFileWithAutoInit extends clientForFile with auto-init behavior.
@@ -324,6 +324,10 @@ func Run(ctx context.Context, resolver lsp.ClientResolver, registry *extensions.
 
 	notifyHub := setupNotificationHub()
 	defer notifyHub.Close()
+
+	if err := bootstrapWorkspace(ctx, resolver, cs, notifyHub, bootstrap); err != nil {
+		return fmt.Errorf("workspace bootstrap: %w", err)
+	}
 
 	outputFormat := getOutputFormat()
 
