@@ -2295,6 +2295,10 @@ type textEdit struct {
 // applyEditsToFile applies text edits in reverse order to a file and sends didChange.
 func (c *LSPClient) applyEditsToFile(ctx context.Context, uri string, edits []textEdit) error {
 	path := uripkg.URIToPath(uri)
+	path, err := uripkg.ResolveWithinRoot(path, c.rootDir)
+	if err != nil {
+		return fmt.Errorf("applyEdit: %w", err)
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return fmt.Errorf("applyEdit read %s: %w", path, err)

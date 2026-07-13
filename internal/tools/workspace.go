@@ -362,7 +362,11 @@ func HandleApplyEdit(ctx context.Context, client *lsp.LSPClient, args map[string
 	filePath, hasPath := args["file_path"].(string)
 	if hasOld && oldText != "" && hasPath && filePath != "" {
 		newText, _ := args["new_text"].(string)
-		edit, err := textMatchApply(filePath, oldText, newText)
+		cleanPath, err := ValidateFilePath(filePath, client.RootDir())
+		if err != nil {
+			return types.ErrorResult(fmt.Sprintf("apply_edit (text-match): %s", err)), nil
+		}
+		edit, err := textMatchApply(cleanPath, oldText, newText)
 		if err != nil {
 			return types.ErrorResult(fmt.Sprintf("apply_edit (text-match): %s", err)), nil
 		}
@@ -389,6 +393,8 @@ func HandleApplyEdit(ctx context.Context, client *lsp.LSPClient, args map[string
 // if that fails it falls back to a line-by-line whitespace-normalised match
 // (each line compared after strings.TrimSpace). The normalised match replaces
 // full lines, so newText should include the desired indentation for those lines.
+// Precondition: filePath must already be resolved to an absolute path (see
+// HandleApplyEdit, which validates it via ValidateFilePath before calling this).
 func textMatchApply(filePath, oldText, newText string) (any, error) {
 	content, err := os.ReadFile(filePath)
 	if err != nil {

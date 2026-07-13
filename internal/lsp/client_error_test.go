@@ -1,9 +1,14 @@
 package lsp
 
 import (
+	"context"
 	"net"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/blackwell-systems/agent-lsp/internal/types"
 )
 
 // TestNewDaemonClient_ConnectionFailure tests error handling when socket connection fails
@@ -151,6 +156,47 @@ func TestLSPClient_RootDir(t *testing.T) {
 
 	if root := c.RootDir(); root != testRoot {
 		t.Errorf("RootDir() = %q, want %q", root, testRoot)
+	}
+}
+
+// TestLSPClient_ApplyEditsToFile_OutsideRoot verifies that applyEditsToFile
+// refuses to read/write a path outside the client's workspace root, leaving
+// the out-of-root file untouched.
+func TestLSPClient_ApplyEditsToFile_OutsideRoot(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+
+	outsideFile := filepath.Join(outside, "evil.go")
+	originalContent := "package evil\n"
+	if err := os.WriteFile(outsideFile, []byte(originalContent), 0644); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+
+	c := NewLSPClient("fake-server", nil)
+	c.mu.Lock()
+	c.rootDir = root
+	c.mu.Unlock()
+
+	uri := PathToFileURI(outsideFile)
+	err := c.applyEditsToFile(context.Background(), uri, []textEdit{
+		{
+			Range: types.Range{
+				Start: types.Position{Line: 0, Character: 0},
+				End:   types.Position{Line: 0, Character: 7},
+			},
+			NewText: "package hacked",
+		},
+	})
+	if err == nil {
+		t.Fatal("expected error for path outside workspace root, got nil")
+	}
+
+	data, readErr := os.ReadFile(outsideFile)
+	if readErr != nil {
+		t.Fatalf("ReadFile: %v", readErr)
+	}
+	if string(data) != originalContent {
+		t.Errorf("out-of-root file was modified: got %q, want %q", string(data), originalContent)
 	}
 }
 

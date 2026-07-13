@@ -397,6 +397,45 @@ func TestTextMatchApply_NotFound(t *testing.T) {
 	}
 }
 
+// TestHandleApplyEdit_TextMatch_RelativePath verifies that HandleApplyEdit
+// resolves a relative file_path before handing it to textMatchApply, so it
+// no longer fails with a path-resolution or malformed-URI symptom. The fake
+// client has no live server to send didChange to, so ApplyWorkspaceEdit may
+// still error — the assertion is only that the failure (if any) isn't
+// "reading ... no such file" or a malformed-URI complaint.
+func TestHandleApplyEdit_TextMatch_RelativePath(t *testing.T) {
+	dir := t.TempDir()
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("Getwd: %v", err)
+	}
+	defer func() { _ = os.Chdir(cwd) }()
+	if err := os.Chdir(dir); err != nil {
+		t.Fatalf("Chdir: %v", err)
+	}
+
+	relPath := "relfile.go"
+	content := "package main\n\nfunc Foo() {\n\treturn\n}\n"
+	if err := os.WriteFile(relPath, []byte(content), 0644); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+
+	r, err := HandleApplyEdit(context.Background(), newFakeClient(), map[string]any{
+		"file_path": relPath,
+		"old_text":  "func Foo() {",
+		"new_text":  "func Foo() error {",
+	})
+	if err != nil {
+		t.Fatalf("unexpected Go error: %v", err)
+	}
+	if r.IsError && len(r.Content) > 0 {
+		msg := r.Content[0].Text
+		if strings.Contains(msg, "no such file") || strings.Contains(msg, "network path") || strings.Contains(msg, "reading") {
+			t.Errorf("expected relative path to be resolved before use, got path-resolution error: %s", msg)
+		}
+	}
+}
+
 // --- HandleExecuteCommand ---
 
 // TestHandleExecuteCommand_NilClient verifies that a nil client returns an error result.

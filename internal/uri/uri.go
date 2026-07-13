@@ -1,11 +1,39 @@
 package uri
 
 import (
+	"fmt"
 	"net/url"
+	"path/filepath"
 	"strings"
 
 	"github.com/blackwell-systems/agent-lsp/internal/types"
 )
+
+// ResolveWithinRoot resolves path to a clean absolute path and, when rootDir is
+// non-empty, verifies the result is within rootDir (symlink-resolved on both
+// sides). Returns an error if path escapes rootDir.
+func ResolveWithinRoot(path, rootDir string) (string, error) {
+	clean, err := filepath.Abs(filepath.Clean(path))
+	if err != nil {
+		return "", fmt.Errorf("invalid file path: %w", err)
+	}
+	// Resolve symlinks so in-workspace symlinks to out-of-workspace targets
+	// do not bypass the prefix check. EvalSymlinks errors on non-existent paths;
+	// fall back to lexical path to allow validation of not-yet-created files.
+	if resolved, evalErr := filepath.EvalSymlinks(clean); evalErr == nil {
+		clean = resolved
+	}
+	if rootDir != "" {
+		absRoot, _ := filepath.Abs(rootDir)
+		if resolvedRoot, evalErr := filepath.EvalSymlinks(absRoot); evalErr == nil {
+			absRoot = resolvedRoot
+		}
+		if clean != absRoot && !strings.HasPrefix(clean, absRoot+string(filepath.Separator)) {
+			return "", fmt.Errorf("file path %q is outside workspace root %q", clean, absRoot)
+		}
+	}
+	return clean, nil
+}
 
 // URIToPath converts a file:// URI to a local filesystem path,
 // correctly decoding percent-encoded characters per RFC 3986.

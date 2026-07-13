@@ -1,6 +1,9 @@
 package uri
 
 import (
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/blackwell-systems/agent-lsp/internal/types"
@@ -172,4 +175,55 @@ func TestApplyRangeEdit_ReplaceEntireContent(t *testing.T) {
 	if got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
+}
+
+func TestResolveWithinRoot(t *testing.T) {
+	root := t.TempDir()
+	inside := filepath.Join(root, "sub", "file.go")
+	if err := os.MkdirAll(filepath.Dir(inside), 0755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	if err := os.WriteFile(inside, []byte("package sub"), 0644); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+
+	t.Run("relative path resolves inside root", func(t *testing.T) {
+		cwd, err := os.Getwd()
+		if err != nil {
+			t.Fatalf("Getwd: %v", err)
+		}
+		defer func() { _ = os.Chdir(cwd) }()
+		if err := os.Chdir(root); err != nil {
+			t.Fatalf("Chdir: %v", err)
+		}
+
+		got, err := ResolveWithinRoot(filepath.Join("sub", "file.go"), root)
+		if err != nil {
+			t.Fatalf("ResolveWithinRoot: %v", err)
+		}
+		if !filepath.IsAbs(got) {
+			t.Errorf("got %q, want absolute path", got)
+		}
+		if !strings.HasPrefix(got, root) {
+			t.Errorf("got %q, want prefix %q", got, root)
+		}
+	})
+
+	t.Run("absolute path outside root is rejected", func(t *testing.T) {
+		outside := t.TempDir()
+		outsideFile := filepath.Join(outside, "evil.go")
+		if _, err := ResolveWithinRoot(outsideFile, root); err == nil {
+			t.Errorf("expected error for path outside root, got nil")
+		}
+	})
+
+	t.Run("empty rootDir skips confinement but still cleans path", func(t *testing.T) {
+		got, err := ResolveWithinRoot(inside, "")
+		if err != nil {
+			t.Fatalf("ResolveWithinRoot: %v", err)
+		}
+		if !filepath.IsAbs(got) {
+			t.Errorf("got %q, want absolute path", got)
+		}
+	})
 }
